@@ -1,0 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #050508;
+    color: #F8FAFC;
+    font-family: 'Inter', system-ui, sans-serif;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #09090F;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #27273F;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #8B5CF6;
+  }
+}
+
+@layer components {
+  .glass-card {
+    @apply bg-obsidian-900/70 backdrop-blur-xl border border-white/10 rounded-2xl shadow-glass;
+  }
+
+  .glass-panel {
+    @apply bg-obsidian-850/80 backdrop-blur-md border border-white/10 rounded-xl;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-medium text-sm text-white
+      bg-purple-electric hover:bg-purple-neon transition-all duration-200 shadow-purple-soft
+      disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.99];
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-medium text-sm text-silver-200
+      bg-white/5 hover:bg-white/10 border border-white/15 hover:border-purple-electric/50 transition-all duration-200
+      disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .input-field {
+    @apply w-full px-4 py-2.5 rounded-xl bg-obsidian-850 border border-white/10 text-silver-100 placeholder-silver-500
+      focus:outline-none focus:border-purple-electric focus:ring-1 focus:ring-purple-electric/50 transition-colors text-sm;
+  }
+}
