@@ -1,0 +1,928 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  Boxes,
+  DollarSign,
+  Download,
+  Edit3,
+  Eye,
+  Package,
+  Plus,
+  ShoppingBag,
+  Trash2,
+  Upload,
+  Users,
+  X,
+} from 'lucide-react';
+import api from '../../api/client';
+import { LoadingSpinner } from '../../components/LoadingSpinner';
+import { useToast } from '../../context/ToastContext';
+import { STATUS_BADGE_MAP, extractApiError, formatDateTime, formatINR } from '../../utils/format';
+
+const TABS = [
+  { id: 'overview', label: 'Overview', icon: BarChart3 },
+  { id: 'products', label: 'Products & Catalog', icon: Package },
+  { id: 'orders', label: 'Orders', icon: ShoppingBag },
+  { id: 'inventory', label: 'Inventory', icon: Boxes },
+  { id: 'customers', label: 'Customers', icon: Users },
+];
+
+export function AdminDashboardPage() {
+  const { showToast } = useToast();
+  const [activeTab, setActiveTab] = useState('overview');
+  const [loading, setLoading] = useState(true);
+
+  const [overview, setOverview] = useState(null);
+  const [products, setProducts] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [brands, setBrands] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [inventory, setInventory] = useState([]);
+  const [transactions, setTransactions] = useState([]);
+  const [customers, setCustomers] = useState([]);
+
+  // Modals
+  const [productModalOpen, setProductModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState(null);
+  const [productFiles, setProductFiles] = useState([]);
+  const [productForm, setProductForm] = useState({
+    name: '',
+    sku: '',
+    category: '',
+    brand: '',
+    short_description: '',
+    description: '',
+    price: '',
+    discount_percent: '0',
+    stock_quantity: '10',
+    low_stock_threshold: '5',
+    is_featured: false,
+    is_trending: false,
+    is_bestseller: false,
+    is_active: true,
+    specificationsText: '{\n  "Warranty": "1 Year Official"\n}',
+  });
+
+  const [selectedOrder, setSelectedOrder] = useState(null);
+  const [orderStatusForm, setOrderStatusForm] = useState({ status: '', carrier: '', tracking_number: '' });
+  const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newBrandName, setNewBrandName] = useState('');
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [ovRes, prodRes, catRes, brandRes, ordRes, invRes, txRes, custRes] = await Promise.all([
+        api.get('/dashboard/overview/'),
+        api.get('/products/?include_inactive=true&page_size=100'),
+        api.get('/categories/?all=true'),
+        api.get('/categories/brands/?all=true'),
+        api.get('/dashboard/orders/'),
+        api.get('/dashboard/inventory/'),
+        api.get('/dashboard/inventory/transactions/'),
+        api.get('/dashboard/customers/'),
+      ]);
+      setOverview(ovRes.data);
+      setProducts(prodRes.data.results || prodRes.data || []);
+      setCategories(catRes.data || []);
+      setBrands(brandRes.data || []);
+      setOrders(ordRes.data.results || ordRes.data || []);
+      setInventory(invRes.data || []);
+      setTransactions(txRes.data.results || txRes.data || []);
+      setCustomers(custRes.data || []);
+    } catch (err) {
+      showToast(extractApiError(err, 'Failed to load owner dashboard.'), 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  const openCreateProduct = () => {
+    setEditingProduct(null);
+    setProductFiles([]);
+    setProductForm({
+      name: '',
+      sku: '',
+      category: categories[0]?.id || '',
+      brand: brands[0]?.id || '',
+      short_description: '',
+      description: '',
+      price: '',
+      discount_percent: '0',
+      stock_quantity: '10',
+      low_stock_threshold: '5',
+      is_featured: false,
+      is_trending: false,
+      is_bestseller: false,
+      is_active: true,
+      specificationsText: '{\n  "Warranty": "1 Year Official"\n}',
+    });
+    setProductModalOpen(true);
+  };
+
+  const openEditProduct = async (prod) => {
+    try {
+      const res = await api.get(`/products/${prod.slug}/`);
+      const full = res.data;
+      setEditingProduct(full);
+      setProductFiles([]);
+      setProductForm({
+        name: full.name,
+        sku: full.sku,
+        category: full.category,
+        brand: full.brand,
+        short_description: full.short_description || '',
+        description: full.description || '',
+        price: full.price,
+        discount_percent: full.discount_percent,
+        stock_quantity: String(full.stock_quantity),
+        low_stock_threshold: String(full.low_stock_threshold),
+        is_featured: full.is_featured,
+        is_trending: full.is_trending,
+        is_bestseller: full.is_bestseller,
+        is_active: full.is_active,
+        specificationsText: JSON.stringify(full.specifications || {}, null, 2),
+      });
+      setProductModalOpen(true);
+    } catch (err) {
+      showToast(extractApiError(err, 'Could not load product details.'), 'error');
+    }
+  };
+
+  const handleSaveProduct = async (e) => {
+    e.preventDefault();
+    let specsObj = {};
+    try {
+      specsObj = JSON.parse(productForm.specificationsText || '{}');
+    } catch {
+      showToast('Specifications must be valid JSON.', 'error');
+      return;
+    }
+
+    const payload = {
+      name: productForm.name,
+      sku: productForm.sku,
+      category: Number(productForm.category),
+      brand: Number(productForm.brand),
+      short_description: productForm.short_description,
+      description: productForm.description,
+      price: productForm.price,
+      discount_percent: productForm.discount_percent || '0',
+      stock_quantity: Number(productForm.stock_quantity),
+      low_stock_threshold: Number(productForm.low_stock_threshold),
+      is_featured: productForm.is_featured,
+      is_trending: productForm.is_trending,
+      is_bestseller: productForm.is_bestseller,
+      is_active: productForm.is_active,
+      specifications: specsObj,
+    };
+
+    try {
+      let savedSlug;
+      if (editingProduct) {
+        const res = await api.patch(`/products/${editingProduct.slug}/`, payload);
+        savedSlug = res.data.slug;
+      } else {
+        const res = await api.post('/products/', payload);
+        savedSlug = res.data.slug;
+      }
+
+      if (productFiles.length > 0 && savedSlug) {
+        const formData = new FormData();
+        productFiles.forEach((f) => formData.append('images', f));
+        await api.post(`/products/${savedSlug}/images/`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+      }
+
+      showToast(editingProduct ? 'Product updated.' : 'Product created.');
+      setProductModalOpen(false);
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Could not save product.'), 'error');
+    }
+  };
+
+  const handleDeleteProduct = async (slug) => {
+    if (!window.confirm('Delete this product permanently?')) return;
+    try {
+      await api.delete(`/products/${slug}/`);
+      showToast('Product deleted.', 'info');
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Cannot delete product referenced by orders; set inactive instead.'), 'error');
+    }
+  };
+
+  const handleAdjustStock = async (prod, delta) => {
+    try {
+      await api.post(`/products/${prod.slug}/adjust-stock/`, {
+        quantity_change: delta,
+        transaction_type: delta > 0 ? 'RESTOCK' : 'ADJUSTMENT',
+        note: delta > 0 ? 'Owner dashboard restock' : 'Owner manual adjustment',
+      });
+      showToast(`Stock updated for ${prod.name}.`);
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Stock adjustment failed.'), 'error');
+    }
+  };
+
+  const handleCreateCategory = async (e) => {
+    e.preventDefault();
+    if (!newCategoryName.trim()) return;
+    try {
+      await api.post('/categories/', { name: newCategoryName.trim() });
+      setNewCategoryName('');
+      showToast('Category added.');
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Could not create category.'), 'error');
+    }
+  };
+
+  const handleCreateBrand = async (e) => {
+    e.preventDefault();
+    if (!newBrandName.trim()) return;
+    try {
+      await api.post('/categories/brands/', { name: newBrandName.trim() });
+      setNewBrandName('');
+      showToast('Brand added.');
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Could not create brand.'), 'error');
+    }
+  };
+
+  const openOrderModal = (ord) => {
+    setSelectedOrder(ord);
+    setOrderStatusForm({
+      status: ord.status,
+      carrier: ord.carrier || '',
+      tracking_number: ord.tracking_number || '',
+    });
+  };
+
+  const handleUpdateOrderStatus = async (e) => {
+    e.preventDefault();
+    try {
+      await api.patch(`/orders/${selectedOrder.order_number}/status/`, orderStatusForm);
+      showToast(`Order ${selectedOrder.order_number} updated.`);
+      setSelectedOrder(null);
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Order update failed.'), 'error');
+    }
+  };
+
+  const handleDownloadInvoice = async (orderNumber) => {
+    try {
+      const res = await api.get(`/orders/${orderNumber}/invoice/`, { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ElectroNova-Invoice-${orderNumber}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      showToast('Failed to download invoice.', 'error');
+    }
+  };
+
+  const handleViewCustomer = async (id) => {
+    try {
+      const res = await api.get(`/dashboard/customers/${id}/`);
+      setSelectedCustomer(res.data);
+    } catch {
+      showToast('Failed to load customer details.', 'error');
+    }
+  };
+
+  if (loading && !overview) return <LoadingSpinner label="Loading Owner Control Center..." />;
+
+  const stats = overview?.stats || {};
+  const salesChart = overview?.sales_chart || [];
+  const maxRevenue = Math.max(1, ...salesChart.map((d) => d.revenue));
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      {/* Header & Tabs */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/10 pb-6">
+        <div>
+          <span className="text-xs font-semibold uppercase tracking-widest text-purple-glow">Owner Console</span>
+          <h1 className="font-display text-3xl font-bold text-white">ElectroNova Operations</h1>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
+                  activeTab === tab.id
+                    ? 'bg-purple-electric text-white shadow-purple-soft'
+                    : 'bg-obsidian-900 text-silver-300 border border-white/10 hover:text-white'
+                }`}
+              >
+                <Icon className="w-4 h-4" /> {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* OVERVIEW TAB */}
+      {activeTab === 'overview' && (
+        <div className="space-y-8">
+          <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
+            {[
+              { label: 'Total Revenue', val: formatINR(stats.total_revenue), icon: DollarSign, accent: 'text-emerald-400' },
+              { label: 'Total Orders', val: stats.total_orders, icon: ShoppingBag, accent: 'text-purple-glow' },
+              { label: 'Pending Orders', val: stats.pending_orders, icon: Package, accent: 'text-amber-300' },
+              { label: 'Total Products', val: stats.total_products, icon: Boxes, accent: 'text-sky-300' },
+              { label: 'Customers', val: stats.total_customers, icon: Users, accent: 'text-indigo-300' },
+              { label: 'Low Stock Alerts', val: stats.low_stock_count, icon: AlertTriangle, accent: 'text-rose-400' },
+            ].map((kpi) => {
+              const Icon = kpi.icon;
+              return (
+                <div key={kpi.label} className="glass-card p-4 space-y-2">
+                  <div className="flex items-center justify-between text-xs text-silver-400">
+                    <span>{kpi.label}</span>
+                    <Icon className={`w-4 h-4 ${kpi.accent}`} />
+                  </div>
+                  <div className="font-display text-2xl font-bold text-white">{kpi.val ?? 0}</div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Revenue Chart */}
+            <div className="lg:col-span-2 glass-card p-6 space-y-4">
+              <h2 className="font-display text-lg font-semibold text-white">Revenue Analytics (30 Days)</h2>
+              {salesChart.length === 0 ? (
+                <p className="text-sm text-silver-400 py-10 text-center">No paid sales data recorded yet.</p>
+              ) : (
+                <div className="flex items-end gap-3 h-52 pt-4">
+                  {salesChart.map((pt) => {
+                    const heightPct = Math.max(8, Math.round((pt.revenue / maxRevenue) * 100));
+                    return (
+                      <div key={pt.date} className="flex-1 flex flex-col items-center gap-2 h-full justify-end group">
+                        <div className="text-[10px] font-mono text-silver-300 opacity-0 group-hover:opacity-100 transition-opacity">
+                          {formatINR(pt.revenue)}
+                        </div>
+                        <div
+                          style={{ height: `${heightPct}%` }}
+                          className="w-full max-w-[44px] rounded-t-lg bg-gradient-to-t from-purple-deep to-purple-electric group-hover:from-purple-electric group-hover:to-purple-glow transition-all"
+                          title={`${pt.date}: ${formatINR(pt.revenue)} (${pt.orders} orders)`}
+                        />
+                        <div className="text-[11px] text-silver-400">{pt.date}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Category Breakdown */}
+            <div className="glass-card p-6 space-y-4">
+              <h2 className="font-display text-lg font-semibold text-white">Sales by Category</h2>
+              <div className="space-y-3">
+                {(overview?.category_breakdown || []).map((cat) => (
+                  <div key={cat.category} className="space-y-1 text-xs">
+                    <div className="flex justify-between text-silver-200">
+                      <span>{cat.category}</span>
+                      <span className="font-mono">{formatINR(cat.revenue)}</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-obsidian-800 overflow-hidden">
+                      <div
+                        className="h-full bg-purple-electric rounded-full"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round((cat.revenue / Math.max(1, Number(stats.total_revenue))) * 100)
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Low Stock Alerts & Recent Orders */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="glass-card p-6 space-y-4">
+              <h2 className="font-display text-lg font-semibold text-white flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-400" /> Low Stock Alerts
+              </h2>
+              <div className="space-y-3">
+                {(overview?.low_stock_products || []).map((p) => (
+                  <div key={p.id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-obsidian-950/70 border border-white/5 text-sm">
+                    <div className="min-w-0">
+                      <p className="font-medium text-white truncate">{p.name}</p>
+                      <p className="text-xs text-rose-300">Remaining: {p.stock_quantity} (threshold {p.low_stock_threshold})</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAdjustStock(p, 10)}
+                      className="btn-secondary text-xs py-1.5 px-3 shrink-0"
+                    >
+                      +10 Stock
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="glass-card p-6 space-y-4">
+              <h2 className="font-display text-lg font-semibold text-white">Recent Orders</h2>
+              <div className="space-y-3">
+                {(overview?.recent_orders || []).slice(0, 5).map((ord) => (
+                  <div key={ord.id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-obsidian-950/70 border border-white/5 text-sm">
+                    <div>
+                      <p className="font-mono font-semibold text-white">{ord.order_number}</p>
+                      <p className="text-xs text-silver-400">{ord.shipping_full_name}</p>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-mono font-semibold text-white">{formatINR(ord.total_amount)}</div>
+                      <span className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] border ${STATUS_BADGE_MAP[ord.status] || ''}`}>
+                        {ord.status_display}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PRODUCTS TAB */}
+      {activeTab === 'products' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <h2 className="font-display text-xl font-bold text-white">Products ({products.length})</h2>
+            <button type="button" onClick={openCreateProduct} className="btn-primary">
+              <Plus className="w-4 h-4" /> Add Product
+            </button>
+          </div>
+
+          {/* Quick Category & Brand Managers */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <form onSubmit={handleCreateCategory} className="glass-panel p-4 flex gap-2 items-center">
+              <input
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                placeholder="New Category Name"
+                className="input-field"
+              />
+              <button type="submit" className="btn-secondary shrink-0 text-xs">
+                Add Category
+              </button>
+            </form>
+            <form onSubmit={handleCreateBrand} className="glass-panel p-4 flex gap-2 items-center">
+              <input
+                value={newBrandName}
+                onChange={(e) => setNewBrandName(e.target.value)}
+                placeholder="New Brand Name"
+                className="input-field"
+              />
+              <button type="submit" className="btn-secondary shrink-0 text-xs">
+                Add Brand
+              </button>
+            </form>
+          </div>
+
+          <div className="glass-card overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="border-b border-white/10 text-xs uppercase text-silver-400">
+                <tr>
+                  <th className="p-4">Product</th>
+                  <th className="p-4">Category / Brand</th>
+                  <th className="p-4">Price</th>
+                  <th className="p-4">Stock</th>
+                  <th className="p-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {products.map((prod) => (
+                  <tr key={prod.id} className="hover:bg-white/[0.02]">
+                    <td className="p-4">
+                      <div className="flex items-center gap-3">
+                        {prod.primary_image && (
+                          <img src={prod.primary_image} alt={prod.name} className="w-10 h-10 rounded-lg object-cover bg-obsidian-950" />
+                        )}
+                        <div>
+                          <div className="font-medium text-white">{prod.name}</div>
+                          <div className="text-xs font-mono text-silver-500">{prod.sku}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="p-4 text-silver-300 text-xs">
+                      {prod.category_name} • {prod.brand_name}
+                    </td>
+                    <td className="p-4 font-mono text-white">
+                      {formatINR(prod.discounted_price)}
+                      {Number(prod.discount_percent) > 0 && (
+                        <span className="ml-2 text-xs text-purple-glow">-{Math.round(Number(prod.discount_percent))}%</span>
+                      )}
+                    </td>
+                    <td className="p-4 font-mono">
+                      <span className={prod.stock_quantity <= prod.low_stock_threshold ? 'text-rose-400 font-semibold' : 'text-emerald-300'}>
+                        {prod.stock_quantity}
+                      </span>
+                    </td>
+                    <td className="p-4 text-right space-x-2">
+                      <button type="button" onClick={() => openEditProduct(prod)} className="btn-secondary py-1.5 px-2.5 text-xs">
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteProduct(prod.slug)}
+                        className="btn-secondary py-1.5 px-2.5 text-xs text-rose-400 hover:border-rose-500/40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ORDERS TAB */}
+      {activeTab === 'orders' && (
+        <div className="glass-card overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead className="border-b border-white/10 text-xs uppercase text-silver-400">
+              <tr>
+                <th className="p-4">Order #</th>
+                <th className="p-4">Customer</th>
+                <th className="p-4">Total</th>
+                <th className="p-4">Order Status</th>
+                <th className="p-4">Payment</th>
+                <th className="p-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {orders.map((ord) => (
+                <tr key={ord.id} className="hover:bg-white/[0.02]">
+                  <td className="p-4 font-mono text-white">
+                    {ord.order_number}
+                    <div className="text-[11px] text-silver-500">{formatDateTime(ord.created_at)}</div>
+                  </td>
+                  <td className="p-4">
+                    <div className="text-silver-100">{ord.shipping_full_name}</div>
+                    <div className="text-xs text-silver-400">{ord.shipping_email}</div>
+                  </td>
+                  <td className="p-4 font-mono text-white">{formatINR(ord.total_amount)}</td>
+                  <td className="p-4">
+                    <span className={`px-2.5 py-0.5 rounded-full text-xs border ${STATUS_BADGE_MAP[ord.status] || ''}`}>
+                      {ord.status_display}
+                    </span>
+                  </td>
+                  <td className="p-4">
+                    <span className={`px-2.5 py-0.5 rounded-full text-xs border ${STATUS_BADGE_MAP[ord.payment_status] || ''}`}>
+                      {ord.payment_status_display}
+                    </span>
+                  </td>
+                  <td className="p-4 text-right space-x-2">
+                    <button type="button" onClick={() => openOrderModal(ord)} className="btn-secondary py-1.5 px-3 text-xs">
+                      Manage
+                    </button>
+                    <button type="button" onClick={() => handleDownloadInvoice(ord.order_number)} className="btn-secondary py-1.5 px-2.5 text-xs">
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* INVENTORY TAB */}
+      {activeTab === 'inventory' && (
+        <div className="space-y-8">
+          <div className="glass-card overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="border-b border-white/10 text-xs uppercase text-silver-400">
+                <tr>
+                  <th className="p-4">SKU & Product</th>
+                  <th className="p-4">Current Stock</th>
+                  <th className="p-4">Sold</th>
+                  <th className="p-4 text-right">Quick Adjustment</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {inventory.map((item) => (
+                  <tr key={item.id}>
+                    <td className="p-4">
+                      <div className="font-medium text-white">{item.name}</div>
+                      <div className="text-xs font-mono text-silver-500">{item.sku}</div>
+                    </td>
+                    <td className="p-4 font-mono">
+                      <span className={item.stock_quantity <= item.low_stock_threshold ? 'text-rose-400 font-bold' : 'text-emerald-300'}>
+                        {item.stock_quantity}
+                      </span>
+                    </td>
+                    <td className="p-4 font-mono text-silver-300">{item.sold_count}</td>
+                    <td className="p-4 text-right space-x-2">
+                      <button type="button" onClick={() => handleAdjustStock(item, 5)} className="btn-secondary py-1 px-2.5 text-xs">
+                        +5
+                      </button>
+                      <button type="button" onClick={() => handleAdjustStock(item, 20)} className="btn-secondary py-1 px-2.5 text-xs">
+                        +20
+                      </button>
+                      <button
+                        type="button"
+                        disabled={item.stock_quantity <= 0}
+                        onClick={() => handleAdjustStock(item, -1)}
+                        className="btn-secondary py-1 px-2.5 text-xs"
+                      >
+                        -1
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="glass-card p-6 space-y-4">
+            <h3 className="font-display text-lg font-semibold text-white">Stock Adjustment Audit Log</h3>
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {transactions.map((tx) => (
+                <div key={tx.id} className="flex flex-wrap justify-between gap-2 p-3 rounded-xl bg-obsidian-950/70 border border-white/5 text-xs">
+                  <div>
+                    <span className="font-mono text-purple-glow mr-2">{tx.transaction_type}</span>
+                    <span className="text-white font-medium">{tx.product_name}</span>
+                    <span className="text-silver-400 ml-2">{tx.note}</span>
+                  </div>
+                  <div className="font-mono text-silver-300">
+                    {tx.previous_stock} → {tx.new_stock} ({tx.quantity_change > 0 ? `+${tx.quantity_change}` : tx.quantity_change})
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CUSTOMERS TAB */}
+      {activeTab === 'customers' && (
+        <div className="glass-card overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead className="border-b border-white/10 text-xs uppercase text-silver-400">
+              <tr>
+                <th className="p-4">Customer</th>
+                <th className="p-4">Email</th>
+                <th className="p-4">Orders</th>
+                <th className="p-4">Total Spend</th>
+                <th className="p-4 text-right">Details</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {customers.map((c) => (
+                <tr key={c.id} className="hover:bg-white/[0.02]">
+                  <td className="p-4 font-medium text-white">
+                    {`${c.first_name} ${c.last_name}`.trim() || c.username}
+                  </td>
+                  <td className="p-4 text-silver-300">{c.email}</td>
+                  <td className="p-4 font-mono text-silver-200">{c.order_count}</td>
+                  <td className="p-4 font-mono text-emerald-300">{formatINR(c.total_spent)}</td>
+                  <td className="p-4 text-right">
+                    <button type="button" onClick={() => handleViewCustomer(c.id)} className="btn-secondary py-1.5 px-3 text-xs">
+                      <Eye className="w-3.5 h-3.5" /> History
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* PRODUCT CREATE / EDIT MODAL */}
+      {productModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="glass-card w-full max-w-2xl p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-xl font-bold text-white">
+                {editingProduct ? `Edit: ${editingProduct.name}` : 'Add New Product'}
+              </h3>
+              <button type="button" onClick={() => setProductModalOpen(false)} className="text-silver-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProduct} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs text-silver-400 mb-1">Product Name</label>
+                  <input required value={productForm.name} onChange={(e) => setProductForm({ ...productForm, name: e.target.value })} className="input-field" />
+                </div>
+                <div>
+                  <label className="block text-xs text-silver-400 mb-1">SKU</label>
+                  <input required value={productForm.sku} onChange={(e) => setProductForm({ ...productForm, sku: e.target.value })} className="input-field font-mono" />
+                </div>
+                <div>
+                  <label className="block text-xs text-silver-400 mb-1">Category</label>
+                  <select value={productForm.category} onChange={(e) => setProductForm({ ...productForm, category: e.target.value })} className="input-field">
+                    {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-silver-400 mb-1">Brand</label>
+                  <select value={productForm.brand} onChange={(e) => setProductForm({ ...productForm, brand: e.target.value })} className="input-field">
+                    {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-silver-400 mb-1">Price (₹)</label>
+                  <input required type="number" step="0.01" min="1" value={productForm.price} onChange={(e) => setProductForm({ ...productForm, price: e.target.value })} className="input-field" />
+                </div>
+                <div>
+                  <label className="block text-xs text-silver-400 mb-1">Discount (%)</label>
+                  <input type="number" step="0.01" min="0" max="95" value={productForm.discount_percent} onChange={(e) => setProductForm({ ...productForm, discount_percent: e.target.value })} className="input-field" />
+                </div>
+                <div>
+                  <label className="block text-xs text-silver-400 mb-1">Stock Quantity</label>
+                  <input required type="number" min="0" value={productForm.stock_quantity} onChange={(e) => setProductForm({ ...productForm, stock_quantity: e.target.value })} className="input-field" />
+                </div>
+                <div>
+                  <label className="block text-xs text-silver-400 mb-1">Low Stock Threshold</label>
+                  <input required type="number" min="0" value={productForm.low_stock_threshold} onChange={(e) => setProductForm({ ...productForm, low_stock_threshold: e.target.value })} className="input-field" />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-silver-400 mb-1">Short Description</label>
+                <input value={productForm.short_description} onChange={(e) => setProductForm({ ...productForm, short_description: e.target.value })} className="input-field" />
+              </div>
+
+              <div>
+                <label className="block text-xs text-silver-400 mb-1">Full Description</label>
+                <textarea required rows={3} value={productForm.description} onChange={(e) => setProductForm({ ...productForm, description: e.target.value })} className="input-field" />
+              </div>
+
+              <div>
+                <label className="block text-xs text-silver-400 mb-1">Technical Specifications (JSON)</label>
+                <textarea rows={4} value={productForm.specificationsText} onChange={(e) => setProductForm({ ...productForm, specificationsText: e.target.value })} className="input-field font-mono text-xs" />
+              </div>
+
+              <div>
+                <label className="block text-xs text-silver-400 mb-1 flex items-center gap-1.5">
+                  <Upload className="w-3.5 h-3.5 text-purple-glow" /> Upload Product Images (PNG, JPG, WEBP)
+                </label>
+                <input
+                  type="file"
+                  multiple
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => setProductFiles(Array.from(e.target.files || []))}
+                  className="input-field text-xs"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-4 text-xs text-silver-200">
+                {[
+                  ['is_featured', 'Featured'],
+                  ['is_trending', 'Trending'],
+                  ['is_bestseller', 'Bestseller'],
+                  ['is_active', 'Active'],
+                ].map(([field, label]) => (
+                  <label key={field} className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={productForm[field]}
+                      onChange={(e) => setProductForm({ ...productForm, [field]: e.target.checked })}
+                      className="rounded bg-obsidian-800 border-white/20 text-purple-electric"
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button type="button" onClick={() => setProductModalOpen(false)} className="btn-secondary">
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary">
+                  Save Product
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ORDER MANAGE MODAL */}
+      {selectedOrder && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-card w-full max-w-lg p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold text-white font-mono">Manage {selectedOrder.order_number}</h3>
+              <button type="button" onClick={() => setSelectedOrder(null)} className="text-silver-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="text-xs text-silver-300 space-y-1 bg-obsidian-950/70 p-3.5 rounded-xl border border-white/10">
+              <p className="font-semibold text-white">{selectedOrder.shipping_full_name} ({selectedOrder.shipping_phone})</p>
+              <p>{selectedOrder.shipping_address_line1}, {selectedOrder.shipping_city}, {selectedOrder.shipping_state} - {selectedOrder.shipping_postal_code}</p>
+              <p className="text-purple-glow font-mono">Total: {formatINR(selectedOrder.total_amount)} • Payment: {selectedOrder.payment_status_display}</p>
+            </div>
+
+            <form onSubmit={handleUpdateOrderStatus} className="space-y-4">
+              <div>
+                <label className="block text-xs text-silver-400 mb-1">Order Status</label>
+                <select
+                  value={orderStatusForm.status}
+                  onChange={(e) => setOrderStatusForm({ ...orderStatusForm, status: e.target.value })}
+                  className="input-field"
+                >
+                  {['PENDING_PAYMENT', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'].map((st) => (
+                    <option key={st} value={st}>{st.replaceAll('_', ' ')}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-silver-400 mb-1">Courier / Carrier</label>
+                <input
+                  value={orderStatusForm.carrier}
+                  onChange={(e) => setOrderStatusForm({ ...orderStatusForm, carrier: e.target.value })}
+                  placeholder="BlueDart Express, Delhivery..."
+                  className="input-field"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-silver-400 mb-1">Tracking Number</label>
+                <input
+                  value={orderStatusForm.tracking_number}
+                  onChange={(e) => setOrderStatusForm({ ...orderStatusForm, tracking_number: e.target.value })}
+                  placeholder="AWB / Tracking ID"
+                  className="input-field font-mono"
+                />
+              </div>
+              <div className="flex justify-end gap-3">
+                <button type="button" onClick={() => setSelectedOrder(null)} className="btn-secondary">Close</button>
+                <button type="submit" className="btn-primary">Update Order</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* CUSTOMER DETAIL MODAL */}
+      {selectedCustomer && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-card w-full max-w-2xl p-6 space-y-5 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-xl font-bold text-white">
+                {selectedCustomer.customer.first_name} {selectedCustomer.customer.last_name} ({selectedCustomer.customer.email})
+              </h3>
+              <button type="button" onClick={() => setSelectedCustomer(null)} className="text-silver-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="text-xs text-silver-300 flex gap-6">
+              <span>Orders: <strong className="text-white">{selectedCustomer.order_count}</strong></span>
+              <span>Total Paid: <strong className="text-emerald-300">{formatINR(selectedCustomer.total_spent)}</strong></span>
+            </div>
+            <div className="space-y-3">
+              <h4 className="text-xs uppercase tracking-wider text-silver-400">Order History</h4>
+              {selectedCustomer.orders.length === 0 ? (
+                <p className="text-sm text-silver-500">No orders yet.</p>
+              ) : (
+                selectedCustomer.orders.map((ord) => (
+                  <div key={ord.id} className="p-3 rounded-xl bg-obsidian-950/70 border border-white/10 flex justify-between text-xs">
+                    <div>
+                      <span className="font-mono text-white font-semibold">{ord.order_number}</span>
+                      <span className="ml-2 text-silver-400">{formatDateTime(ord.created_at)}</span>
+                    </div>
+                    <div className="font-mono text-white">
+                      {formatINR(ord.total_amount)} • {ord.status_display}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
