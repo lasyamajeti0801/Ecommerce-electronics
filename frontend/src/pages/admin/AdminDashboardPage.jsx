@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  ArrowLeftRight,
   BarChart3,
   Boxes,
+  Database,
   DollarSign,
   Download,
   Edit3,
@@ -15,6 +18,8 @@ import {
   ShoppingBag,
   Tag,
   Trash2,
+  TrendingUp,
+  Truck,
   Upload,
   Users,
   X,
@@ -26,12 +31,15 @@ import { STATUS_BADGE_MAP, extractApiError, formatDateTime, formatINR } from '..
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: BarChart3 },
+  { id: 'bi', label: 'BI & Forecast', icon: TrendingUp },
   { id: 'products', label: 'Products', icon: Package },
   { id: 'orders', label: 'Orders', icon: ShoppingBag },
   { id: 'inventory', label: 'Inventory', icon: Boxes },
+  { id: 'supply', label: 'Supply & Bulk', icon: Truck },
   { id: 'coupons', label: 'Coupons', icon: Tag },
   { id: 'returns', label: 'Returns', icon: RotateCcw },
   { id: 'customers', label: 'Customers', icon: Users },
+  { id: 'monitoring', label: 'Monitoring & DB', icon: Activity },
   { id: 'audit', label: 'Audit Log', icon: History },
 ];
 
@@ -52,6 +60,35 @@ export function AdminDashboardPage() {
   const [coupons, setCoupons] = useState([]);
   const [returns, setReturns] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
+
+  const [biData, setBiData] = useState(null);
+  const [suppliers, setSuppliers] = useState([]);
+  const [purchaseOrders, setPurchaseOrders] = useState([]);
+  const [warehouses, setWarehouses] = useState([]);
+  const [transfers, setTransfers] = useState([]);
+  const [warehouseStocks, setWarehouseStocks] = useState([]);
+  const [monitoringData, setMonitoringData] = useState(null);
+  const [healthData, setHealthData] = useState(null);
+  const [lastBackup, setLastBackup] = useState(null);
+
+  const [supplierForm, setSupplierForm] = useState({
+    name: '',
+    contact_person: '',
+    email: '',
+    phone: '',
+    lead_time_days: '5',
+  });
+  const [poForm, setPoForm] = useState({ supplier: '', product: '', quantity: '10', unit_cost: '', notes: '' });
+  const [warehouseForm, setWarehouseForm] = useState({ name: '', code: '', city: '' });
+  const [transferForm, setTransferForm] = useState({
+    product: '',
+    from_warehouse: '',
+    to_warehouse: '',
+    quantity: '5',
+    note: '',
+  });
+  const [csvImportFile, setCsvImportFile] = useState(null);
+  const [busyAction, setBusyAction] = useState(false);
 
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
@@ -94,7 +131,10 @@ export function AdminDashboardPage() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [ovRes, prodRes, catRes, brandRes, ordRes, invRes, txRes, custRes, coupRes, retRes, audRes] = await Promise.all([
+      const [
+        ovRes, prodRes, catRes, brandRes, ordRes, invRes, txRes, custRes, coupRes, retRes, audRes,
+        biRes, supRes, poRes, whRes, trRes, monRes, hlRes,
+      ] = await Promise.all([
         api.get('/dashboard/overview/'),
         api.get('/products/?include_inactive=true&page_size=100'),
         api.get('/categories/?all=true'),
@@ -106,6 +146,13 @@ export function AdminDashboardPage() {
         api.get('/coupons/manage/'),
         api.get('/dashboard/returns/'),
         api.get('/dashboard/audit-logs/'),
+        api.get('/operations/bi/'),
+        api.get('/operations/suppliers/'),
+        api.get('/operations/purchase-orders/'),
+        api.get('/operations/warehouses/'),
+        api.get('/operations/stock-transfers/'),
+        api.get('/operations/monitoring/'),
+        api.get('/health/'),
       ]);
       setOverview(ovRes.data);
       setProducts(prodRes.data.results || prodRes.data || []);
@@ -118,6 +165,14 @@ export function AdminDashboardPage() {
       setCoupons(coupRes.data || []);
       setReturns(retRes.data || []);
       setAuditLogs(audRes.data || []);
+      setBiData(biRes.data || null);
+      setSuppliers(supRes.data || []);
+      setPurchaseOrders(poRes.data || []);
+      setWarehouses(whRes.data || []);
+      setTransfers(trRes.data?.transfers || []);
+      setWarehouseStocks(trRes.data?.warehouse_stocks || []);
+      setMonitoringData(monRes.data || null);
+      setHealthData(hlRes.data || null);
     } catch (err) {
       showToast(extractApiError(err, 'Failed to load owner dashboard.'), 'error');
     } finally {
@@ -388,6 +443,137 @@ export function AdminDashboardPage() {
       setSelectedCustomer(res.data);
     } catch {
       showToast('Failed to load customer details.', 'error');
+    }
+  };
+
+  const handleCreateSupplier = async (e) => {
+    e.preventDefault();
+    setBusyAction(true);
+    try {
+      await api.post('/operations/suppliers/', {
+        ...supplierForm,
+        lead_time_days: Number(supplierForm.lead_time_days) || 5,
+      });
+      setSupplierForm({ name: '', contact_person: '', email: '', phone: '', lead_time_days: '5' });
+      showToast('Supplier added.');
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Failed to add supplier.'), 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleCreatePO = async (e) => {
+    e.preventDefault();
+    if (!poForm.supplier || !poForm.product) {
+      showToast('Select both supplier and product.', 'error');
+      return;
+    }
+    setBusyAction(true);
+    try {
+      await api.post('/operations/purchase-orders/', {
+        supplier: Number(poForm.supplier),
+        notes: poForm.notes,
+        items: [
+          {
+            product: Number(poForm.product),
+            quantity: Number(poForm.quantity) || 1,
+            unit_cost: poForm.unit_cost || '1000.00',
+          },
+        ],
+      });
+      setPoForm({ supplier: '', product: '', quantity: '10', unit_cost: '', notes: '' });
+      showToast('Purchase order created.');
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Failed to create purchase order.'), 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleReceivePO = async (poId) => {
+    setBusyAction(true);
+    try {
+      await api.post(`/operations/purchase-orders/${poId}/receive/`);
+      showToast('Purchase order received & stock updated.');
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Failed to receive purchase order.'), 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleCreateWarehouse = async (e) => {
+    e.preventDefault();
+    setBusyAction(true);
+    try {
+      await api.post('/operations/warehouses/', warehouseForm);
+      setWarehouseForm({ name: '', code: '', city: '' });
+      showToast('Warehouse added.');
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Failed to add warehouse.'), 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleCreateTransfer = async (e) => {
+    e.preventDefault();
+    setBusyAction(true);
+    try {
+      await api.post('/operations/stock-transfers/', {
+        product: Number(transferForm.product),
+        from_warehouse: Number(transferForm.from_warehouse),
+        to_warehouse: Number(transferForm.to_warehouse),
+        quantity: Number(transferForm.quantity) || 1,
+        note: transferForm.note,
+      });
+      setTransferForm({ product: '', from_warehouse: '', to_warehouse: '', quantity: '5', note: '' });
+      showToast('Inter-warehouse stock transfer recorded.');
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Stock transfer failed.'), 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleImportCSV = async (e) => {
+    e.preventDefault();
+    if (!csvImportFile) {
+      showToast('Please select a CSV file first.', 'error');
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', csvImportFile);
+      const res = await api.post('/operations/products/import-csv/', fd);
+      showToast(`Imported CSV: ${res.data.created} created, ${res.data.updated} updated.`);
+      setCsvImportFile(null);
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Bulk CSV import failed.'), 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleTriggerBackup = async () => {
+    setBusyAction(true);
+    try {
+      const res = await api.post('/operations/backup/');
+      setLastBackup(res.data);
+      showToast('Database snapshot backup generated.');
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Database backup failed.'), 'error');
+    } finally {
+      setBusyAction(false);
     }
   };
 
@@ -891,6 +1077,324 @@ export function AdminDashboardPage() {
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* BI & FORECAST TAB */}
+      {activeTab === 'bi' && biData && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="glass-card p-5 space-y-1">
+              <p className="text-xs text-silver-400">Gross Profit</p>
+              <p className="font-display text-2xl font-bold text-emerald-400">{formatINR(biData.profit_margin?.gross_profit)}</p>
+              <p className="text-xs text-silver-400">Margin: {biData.profit_margin?.margin_percent}%</p>
+            </div>
+            <div className="glass-card p-5 space-y-1">
+              <p className="text-xs text-silver-400">Last 30d Paid Revenue</p>
+              <p className="font-display text-2xl font-bold text-white">{formatINR(biData.sales_forecast?.last_30_days_revenue)}</p>
+              <p className="text-xs text-purple-glow">Next 30d Forecast: {formatINR(biData.sales_forecast?.projected_next_30_days)}</p>
+            </div>
+            <div className="glass-card p-5 space-y-1">
+              <p className="text-xs text-silver-400">Abandoned Carts</p>
+              <p className="font-display text-2xl font-bold text-amber-300">{biData.abandoned_carts?.active_abandoned_carts || 0}</p>
+              <p className="text-xs text-silver-400">Recovery Value: {formatINR(biData.abandoned_carts?.potential_recovery_value)}</p>
+            </div>
+            <div className="glass-card p-5 space-y-2">
+              <p className="text-xs text-silver-400">Customer Segments</p>
+              <div className="grid grid-cols-2 gap-1 text-xs">
+                {(biData.customer_segments || []).map((seg) => (
+                  <div key={seg.segment} className="flex justify-between text-silver-200 bg-obsidian-950/60 px-2 py-1 rounded">
+                    <span>{seg.segment}</span>
+                    <span className="font-mono text-purple-glow">{seg.count}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="glass-card p-6 space-y-4">
+              <h2 className="font-display text-lg font-bold text-white">4-Week Revenue Forecast (+12% Trend)</h2>
+              <div className="space-y-3">
+                {(biData.sales_forecast?.weekly_projection || []).map((wk) => (
+                  <div key={wk.label} className="flex items-center justify-between p-3 rounded-xl bg-obsidian-950/60 border border-white/10 text-sm">
+                    <span className="text-silver-300">{wk.label}</span>
+                    <span className="font-mono font-semibold text-emerald-300">{formatINR(wk.projected_revenue)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="glass-card p-6 space-y-4">
+              <h2 className="font-display text-lg font-bold text-white">Top Profit Margin Products</h2>
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {(biData.profit_margin?.top_products || []).map((p) => (
+                  <div key={p.sku} className="p-3 rounded-xl bg-obsidian-950/60 border border-white/10 flex justify-between text-xs">
+                    <div>
+                      <p className="font-medium text-white">{p.name}</p>
+                      <p className="text-silver-400">SKU {p.sku} • {p.units} sold</p>
+                    </div>
+                    <div className="text-right font-mono">
+                      <p className="text-emerald-300">+{formatINR(p.profit)}</p>
+                      <p className="text-silver-400">{p.margin_percent}% margin</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="glass-card p-6 space-y-4">
+              <h2 className="font-display text-lg font-bold text-white">Inventory Stockout Forecast</h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="border-b border-white/10 text-silver-400 uppercase">
+                    <tr>
+                      <th className="py-2 pr-3">Product</th>
+                      <th className="py-2 px-2">Stock</th>
+                      <th className="py-2 px-2">Velocity/d</th>
+                      <th className="py-2 px-2">Days Left</th>
+                      <th className="py-2 pl-2 text-right">Reorder</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {(biData.inventory_forecast || []).map((row) => (
+                      <tr key={row.id}>
+                        <td className="py-2 pr-3 text-white">{row.name}</td>
+                        <td className="py-2 px-2 font-mono">{row.stock_quantity}</td>
+                        <td className="py-2 px-2 font-mono">{row.daily_velocity}</td>
+                        <td className={`py-2 px-2 font-mono ${row.days_until_stockout < 14 ? 'text-rose-400' : 'text-emerald-300'}`}>
+                          {row.days_until_stockout}d
+                        </td>
+                        <td className="py-2 pl-2 text-right font-mono text-purple-glow">{row.recommended_reorder}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="glass-card p-6 space-y-4">
+              <h2 className="font-display text-lg font-bold text-white">Most Abandoned Cart Items</h2>
+              {(biData.abandoned_carts?.top_abandoned_items || []).length === 0 ? (
+                <p className="text-sm text-silver-400">No abandoned carts at the moment.</p>
+              ) : (
+                <div className="space-y-2">
+                  {biData.abandoned_carts.top_abandoned_items.map((item) => (
+                    <div key={item.sku} className="p-3 rounded-xl bg-obsidian-950/60 border border-white/10 flex justify-between text-xs">
+                      <div>
+                        <p className="font-medium text-white">{item.name}</p>
+                        <p className="text-silver-400 font-mono">{item.sku}</p>
+                      </div>
+                      <span className="font-mono text-amber-300">{item.units} units across {item.carts} carts</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUPPLY & BULK OPS TAB */}
+      {activeTab === 'supply' && (
+        <div className="space-y-6">
+          {/* Bulk CSV Import/Export */}
+          <div className="glass-card p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <h2 className="font-display text-lg font-bold text-white">Bulk Product Catalog CSV Import / Export</h2>
+              <p className="text-xs text-silver-400">Export active SKU pricing, cost prices, and stock levels or upsert rows via CSV upload.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => downloadBlob('/operations/products/export-csv/', 'electronova-products-catalog.csv')}
+                className="btn-secondary text-xs py-2"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-400" /> Export Products CSV
+              </button>
+              <form onSubmit={handleImportCSV} className="flex items-center gap-2">
+                <input
+                  type="file"
+                  accept=".csv"
+                  onChange={(e) => setCsvImportFile(e.target.files?.[0] || null)}
+                  className="text-xs text-silver-300"
+                />
+                <button type="submit" disabled={busyAction} className="btn-primary text-xs py-2">
+                  <Upload className="w-3.5 h-3.5" /> Import CSV
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Suppliers + Create Supplier */}
+            <div className="glass-card p-6 space-y-4">
+              <h3 className="font-display text-lg font-semibold text-white">Suppliers ({suppliers.length})</h3>
+              <form onSubmit={handleCreateSupplier} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input required placeholder="Supplier Name" value={supplierForm.name} onChange={(e) => setSupplierForm({ ...supplierForm, name: e.target.value })} className="input-field text-xs" />
+                <input placeholder="Contact Person" value={supplierForm.contact_person} onChange={(e) => setSupplierForm({ ...supplierForm, contact_person: e.target.value })} className="input-field text-xs" />
+                <input type="email" placeholder="Email" value={supplierForm.email} onChange={(e) => setSupplierForm({ ...supplierForm, email: e.target.value })} className="input-field text-xs" />
+                <input placeholder="Lead Time (days)" type="number" value={supplierForm.lead_time_days} onChange={(e) => setSupplierForm({ ...supplierForm, lead_time_days: e.target.value })} className="input-field text-xs" />
+                <button type="submit" disabled={busyAction} className="btn-secondary text-xs sm:col-span-2">
+                  <Plus className="w-3.5 h-3.5" /> Add Supplier
+                </button>
+              </form>
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {suppliers.map((s) => (
+                  <div key={s.id} className="p-3 rounded-xl bg-obsidian-950/60 border border-white/10 text-xs flex justify-between">
+                    <div>
+                      <p className="font-semibold text-white">{s.name}</p>
+                      <p className="text-silver-400">{s.contact_person || 'Primary'} • {s.email || 'No email'}</p>
+                    </div>
+                    <span className="font-mono text-purple-glow">{s.lead_time_days}d lead</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Purchase Orders */}
+            <div className="glass-card p-6 space-y-4">
+              <h3 className="font-display text-lg font-semibold text-white">Purchase Orders ({purchaseOrders.length})</h3>
+              <form onSubmit={handleCreatePO} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select required value={poForm.supplier} onChange={(e) => setPoForm({ ...poForm, supplier: e.target.value })} className="input-field text-xs">
+                  <option value="">Select Supplier</option>
+                  {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+                <select required value={poForm.product} onChange={(e) => setPoForm({ ...poForm, product: e.target.value })} className="input-field text-xs">
+                  <option value="">Select Product</option>
+                  {products.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.sku})</option>)}
+                </select>
+                <input required type="number" min="1" placeholder="Quantity" value={poForm.quantity} onChange={(e) => setPoForm({ ...poForm, quantity: e.target.value })} className="input-field text-xs" />
+                <input required type="number" step="0.01" placeholder="Unit Cost (INR)" value={poForm.unit_cost} onChange={(e) => setPoForm({ ...poForm, unit_cost: e.target.value })} className="input-field text-xs" />
+                <button type="submit" disabled={busyAction} className="btn-primary text-xs sm:col-span-2">Create Purchase Order</button>
+              </form>
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {purchaseOrders.map((po) => (
+                  <div key={po.id} className="p-3 rounded-xl bg-obsidian-950/60 border border-white/10 text-xs flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-mono text-white font-semibold">{po.po_number} • {po.status}</p>
+                      <p className="text-silver-400">{po.supplier_name} • {formatINR(po.total_cost)}</p>
+                    </div>
+                    {po.status !== 'RECEIVED' && (
+                      <button type="button" onClick={() => handleReceivePO(po.id)} className="btn-secondary py-1 px-2.5 text-xs">
+                        Receive Stock
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Warehouses & Stock Transfers */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="glass-card p-6 space-y-4">
+              <h3 className="font-display text-lg font-semibold text-white">Warehouses ({warehouses.length})</h3>
+              <form onSubmit={handleCreateWarehouse} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input required placeholder="Name" value={warehouseForm.name} onChange={(e) => setWarehouseForm({ ...warehouseForm, name: e.target.value })} className="input-field text-xs" />
+                <input required placeholder="Code (e.g. BLR-01)" value={warehouseForm.code} onChange={(e) => setWarehouseForm({ ...warehouseForm, code: e.target.value })} className="input-field text-xs font-mono" />
+                <input required placeholder="City" value={warehouseForm.city} onChange={(e) => setWarehouseForm({ ...warehouseForm, city: e.target.value })} className="input-field text-xs" />
+                <button type="submit" disabled={busyAction} className="btn-secondary text-xs sm:col-span-3">Add Warehouse</button>
+              </form>
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {warehouses.map((w) => (
+                  <div key={w.id} className="p-3 rounded-xl bg-obsidian-950/60 border border-white/10 text-xs flex justify-between">
+                    <span className="text-white font-medium">{w.name} ({w.code})</span>
+                    <span className="text-silver-400">{w.city}{w.is_primary ? ' • Primary' : ''}</span>
+                  </div>
+                ))}
+                {warehouseStocks.length > 0 && (
+                  <div className="pt-2 border-t border-white/10 space-y-1">
+                    <p className="text-[11px] uppercase tracking-wider text-silver-400">Tracked Warehouse Stock</p>
+                    {warehouseStocks.slice(0, 6).map((ws) => (
+                      <div key={ws.id} className="flex justify-between text-[11px] text-silver-300">
+                        <span>{ws.warehouse_name}: {ws.product_name}</span>
+                        <span className="font-mono text-purple-glow">{ws.quantity}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="glass-card p-6 space-y-4">
+              <h3 className="font-display text-lg font-semibold text-white flex items-center gap-2">
+                <ArrowLeftRight className="w-4 h-4 text-purple-glow" /> Stock Transfers ({transfers.length})
+              </h3>
+              <form onSubmit={handleCreateTransfer} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select required value={transferForm.product} onChange={(e) => setTransferForm({ ...transferForm, product: e.target.value })} className="input-field text-xs sm:col-span-2">
+                  <option value="">Select Product</option>
+                  {products.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.sku})</option>)}
+                </select>
+                <select required value={transferForm.from_warehouse} onChange={(e) => setTransferForm({ ...transferForm, from_warehouse: e.target.value })} className="input-field text-xs">
+                  <option value="">From Warehouse</option>
+                  {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </select>
+                <select required value={transferForm.to_warehouse} onChange={(e) => setTransferForm({ ...transferForm, to_warehouse: e.target.value })} className="input-field text-xs">
+                  <option value="">To Warehouse</option>
+                  {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </select>
+                <input required type="number" min="1" placeholder="Qty" value={transferForm.quantity} onChange={(e) => setTransferForm({ ...transferForm, quantity: e.target.value })} className="input-field text-xs" />
+                <input placeholder="Note" value={transferForm.note} onChange={(e) => setTransferForm({ ...transferForm, note: e.target.value })} className="input-field text-xs" />
+                <button type="submit" disabled={busyAction} className="btn-primary text-xs sm:col-span-2">Transfer Stock</button>
+              </form>
+              <div className="space-y-2 max-h-40 overflow-y-auto">
+                {transfers.map((tr) => (
+                  <div key={tr.id} className="p-2.5 rounded-xl bg-obsidian-950/60 border border-white/10 text-xs flex justify-between">
+                    <span className="text-white">{tr.product_name} ({tr.quantity})</span>
+                    <span className="text-silver-400">{tr.from_warehouse_name} → {tr.to_warehouse_name}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MONITORING & DATABASE BACKUP TAB */}
+      {activeTab === 'monitoring' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="glass-card p-5 space-y-1">
+              <p className="text-xs text-silver-400">System Health</p>
+              <p className="font-display text-2xl font-bold text-emerald-400 uppercase">{healthData?.status || 'unknown'}</p>
+              <p className="text-xs text-silver-400">DB: {healthData?.database} • Cache: {healthData?.cache}</p>
+            </div>
+            <div className="glass-card p-5 space-y-1">
+              <p className="text-xs text-silver-400">Requests Monitored</p>
+              <p className="font-display text-2xl font-bold text-white">{monitoringData?.runtime?.total_requests ?? 0}</p>
+              <p className="text-xs text-silver-400">Errors (5xx): {monitoringData?.runtime?.errors_5xx ?? 0}</p>
+            </div>
+            <div className="glass-card p-5 space-y-1">
+              <p className="text-xs text-silver-400">Avg Latency</p>
+              <p className="font-display text-2xl font-bold text-purple-glow">{monitoringData?.runtime?.avg_latency_ms ?? 0} ms</p>
+              <p className="text-xs text-silver-400">Errors (4xx): {monitoringData?.runtime?.errors_4xx ?? 0}</p>
+            </div>
+            <div className="glass-card p-5 space-y-1">
+              <p className="text-xs text-silver-400">Async Worker & Cache</p>
+              <p className="text-sm font-mono text-white truncate">{monitoringData?.celery_eager ? 'Celery: Eager Local' : 'Celery: Broker Active'}</p>
+              <p className="text-[11px] font-mono text-silver-400 truncate">{monitoringData?.cache_backend}</p>
+            </div>
+          </div>
+
+          <div className="glass-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                <Database className="w-5 h-5 text-purple-glow" /> Automated Database Backup & Recovery
+              </h2>
+              <p className="text-xs text-silver-400">
+                Create a compressed JSON snapshot of all PostgreSQL models (restore via <code className="text-purple-glow">python manage.py restore_db</code>).
+              </p>
+              {lastBackup && (
+                <p className="text-xs font-mono text-emerald-300 pt-1">Latest snapshot: {lastBackup.backup_file}</p>
+              )}
+            </div>
+            <button type="button" onClick={handleTriggerBackup} disabled={busyAction} className="btn-primary text-sm shrink-0">
+              {busyAction ? 'Creating Backup...' : 'Create Database Snapshot'}
+            </button>
+          </div>
         </div>
       )}
 
