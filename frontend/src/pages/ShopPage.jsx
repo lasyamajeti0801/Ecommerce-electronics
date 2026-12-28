@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Filter, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
+import { Filter, RotateCcw, Search, SlidersHorizontal, Sparkles } from 'lucide-react';
 import api from '../api/client';
 import { ProductCard } from '../components/ProductCard';
 import { ProductCardSkeleton } from '../components/LoadingSpinner';
@@ -15,8 +15,10 @@ export function ShopPage() {
   const [prevPage, setPrevPage] = useState(null);
   const [loading, setLoading] = useState(true);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [nlIntent, setNlIntent] = useState(null);
 
   const search = searchParams.get('search') || '';
+  const nlQuery = searchParams.get('nl') || '';
   const category = searchParams.get('category') || '';
   const brand = searchParams.get('brand') || '';
   const minPrice = searchParams.get('min_price') || '';
@@ -30,11 +32,11 @@ export function ShopPage() {
   const ordering = searchParams.get('ordering') || '-created_at';
   const page = Number(searchParams.get('page') || 1);
 
-  const [searchDraft, setSearchDraft] = useState(search);
+  const [searchDraft, setSearchDraft] = useState(nlQuery || search);
 
   useEffect(() => {
-    setSearchDraft(search);
-  }, [search]);
+    setSearchDraft(nlQuery || search);
+  }, [search, nlQuery]);
 
   useEffect(() => {
     Promise.all([api.get('/categories/'), api.get('/categories/brands/')])
@@ -48,6 +50,29 @@ export function ShopPage() {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    if (nlQuery) {
+      api
+        .get(`/products/nl-search/?q=${encodeURIComponent(nlQuery)}`)
+        .then((res) => {
+          if (!active) return;
+          setNlIntent(res.data.parsed_intent || null);
+          setProducts(res.data.results || []);
+          setTotalCount(res.data.count || 0);
+          setNextPage(null);
+          setPrevPage(null);
+        })
+        .catch(() => {
+          if (active) setProducts([]);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }
+
+    setNlIntent(null);
     const params = new URLSearchParams();
     if (search) params.set('search', search);
     if (category) params.set('category', category);
@@ -82,7 +107,7 @@ export function ShopPage() {
     return () => {
       active = false;
     };
-  }, [search, category, brand, minPrice, maxPrice, minRating, inStock, onSale, trending, bestseller, featured, ordering, page]);
+  }, [search, nlQuery, category, brand, minPrice, maxPrice, minRating, inStock, onSale, trending, bestseller, featured, ordering, page]);
 
   const updateParam = (key, value) => {
     const next = new URLSearchParams(searchParams);
@@ -99,7 +124,24 @@ export function ShopPage() {
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
-    updateParam('search', searchDraft.trim());
+    const q = searchDraft.trim();
+    if (!q) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('search');
+      next.delete('nl');
+      setSearchParams(next);
+      return;
+    }
+    const next = new URLSearchParams(searchParams);
+    if (/\b(under|below|above|best|for|with|cheapest|budget)\b/i.test(q)) {
+      next.delete('search');
+      next.set('nl', q);
+    } else {
+      next.delete('nl');
+      next.set('search', q);
+    }
+    next.delete('page');
+    setSearchParams(next);
   };
 
   const FilterPanel = (
@@ -246,6 +288,16 @@ export function ShopPage() {
           <p className="text-sm text-silver-400 mt-1">
             {totalCount} precision electronics product{totalCount === 1 ? '' : 's'} found
           </p>
+          {nlIntent && (
+            <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
+              <span className="inline-flex items-center gap-1 text-purple-glow font-medium">
+                <Sparkles className="w-3.5 h-3.5" /> AI Parsed Intent:
+              </span>
+              {nlIntent.category_slug && <span className="px-2 py-0.5 rounded-full bg-purple-electric/15 text-purple-glow border border-purple-electric/30">Category: {nlIntent.category_slug}</span>}
+              {nlIntent.brand_slug && <span className="px-2 py-0.5 rounded-full bg-purple-electric/15 text-purple-glow border border-purple-electric/30">Brand: {nlIntent.brand_slug}</span>}
+              {nlIntent.max_price && <span className="px-2 py-0.5 rounded-full bg-purple-electric/15 text-purple-glow border border-purple-electric/30">Under ₹{Number(nlIntent.max_price).toLocaleString('en-IN')}</span>}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">

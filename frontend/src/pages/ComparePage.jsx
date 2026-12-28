@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Scale, ShoppingCart, Star, Trash2 } from 'lucide-react';
+import { Scale, ShoppingCart, Sparkles, Star, Trash2 } from 'lucide-react';
 import api from '../api/client';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { useCart } from '../context/CartContext';
@@ -14,6 +14,7 @@ export function ComparePage() {
 
   const [products, setProducts] = useState([]);
   const [specKeys, setSpecKeys] = useState([]);
+  const [aiVerdict, setAiVerdict] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const slugs = searchParams.get('slugs') || compareItems.map((i) => i.slug).join(',');
@@ -22,6 +23,7 @@ export function ComparePage() {
     if (!slugs) {
       setProducts([]);
       setSpecKeys([]);
+      setAiVerdict(null);
       setLoading(false);
       return;
     }
@@ -31,6 +33,7 @@ export function ComparePage() {
       .then((res) => {
         setProducts(res.data.products || []);
         setSpecKeys(res.data.spec_keys || []);
+        setAiVerdict(res.data.ai_verdict || null);
       })
       .catch(() => {
         setProducts([]);
@@ -64,6 +67,24 @@ export function ComparePage() {
           Clear All
         </button>
       </div>
+
+      {aiVerdict?.summary && (
+        <div className="glass-card p-5 border-purple-electric/40 space-y-3">
+          <div className="text-xs font-semibold uppercase tracking-wider text-purple-glow flex items-center gap-1.5">
+            <Sparkles className="w-4 h-4" /> AI Comparison Verdict
+          </div>
+          <p className="text-sm text-silver-200 leading-relaxed">{aiVerdict.summary}</p>
+          {aiVerdict.highlights?.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {aiVerdict.highlights.map((h) => (
+                <span key={h} className="px-2.5 py-1 rounded-full bg-purple-electric/15 border border-purple-electric/30 text-xs text-purple-glow">
+                  {h}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="glass-card overflow-x-auto">
         <table className="w-full text-sm text-left min-w-[680px]">
