@@ -129,3 +129,67 @@ class NewsletterSubscribeView(APIView):
 class ContactCreateView(generics.CreateAPIView):
     permission_classes = [permissions.AllowAny]
     serializer_class = ContactMessageSerializer
+
+
+class PersonalShoppingDashboardView(APIView):
+    """Unified personalized customer hub: loyalty, referrals, gift cards, warranties, orders, notifications."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        from django.db.models import Q, Sum
+        from engagement.models import GiftCard, LoyaltyAccount, Notification, ReferralCode, WarrantyRegistration
+        from engagement.serializers import (
+            GiftCardSerializer,
+            LoyaltyAccountSerializer,
+            NotificationSerializer,
+            WarrantyRegistrationSerializer,
+        )
+        from orders.models import Order
+        from orders.serializers import OrderSerializer
+        from products.models import RecentlyViewed
+        from products.serializers import ProductListSerializer
+
+        loyalty, _ = LoyaltyAccount.objects.get_or_create(user=request.user)
+        ref_code, _ = ReferralCode.objects.get_or_create(user=request.user)
+        gift_cards = GiftCard.objects.filter(
+            Q(purchaser=request.user) | Q(recipient_email__iexact=request.user.email)
+        )
+        warranties = WarrantyRegistration.objects.filter(
+            Q(user=request.user) | Q(customer_email__iexact=request.user.email)
+        ).select_related('product')
+        orders = Order.objects.filter(user=request.user).prefetch_related('items__product__images')[:5]
+        total_spent = (
+            Order.objects.filter(user=request.user, payment_status=Order.PAYMENT_PAID).aggregate(
+                t=Sum('total_amount')
+            )['t']
+            or 0
+        )
+        rv_products = [
+            rv.product
+            for rv in RecentlyViewed.objects.filter(user=request.user, product__is_active=True)
+            .select_related('product__category', 'product__brand')
+            .prefetch_related('product__images')[:4]
+        ]
+        notifications = Notification.objects.filter(user=request.user)[:10]
+        unread_count = Notification.objects.filter(user=request.user, is_read=False).count()
+
+        return Response(
+            {
+                'user': UserSerializer(request.user).data,
+                'stats': {
+                    'loyalty_points': loyalty.points_balance,
+                    'lifetime_points': loyalty.lifetime_earned,
+                    'total_orders': Order.objects.filter(user=request.user).count(),
+                    'total_spent': str(total_spent),
+                    'unread_notifications': unread_count,
+                },
+                'loyalty': LoyaltyAccountSerializer(loyalty).data,
+                'referral_code': ref_code.code,
+                'gift_cards': GiftCardSerializer(gift_cards, many=True).data,
+                'warranties': WarrantyRegistrationSerializer(warranties, many=True).data,
+                'recent_orders': OrderSerializer(orders, many=True, context={'request': request}).data,
+                'recently_viewed': ProductListSerializer(rv_products, many=True, context={'request': request}).data,
+                'notifications': NotificationSerializer(notifications, many=True).data,
+            }
+        )
