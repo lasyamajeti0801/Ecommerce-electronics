@@ -36,10 +36,11 @@ class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
     confirm_password = serializers.CharField(write_only=True, min_length=8)
     phone = serializers.CharField(required=False, allow_blank=True, max_length=20)
+    referral_code = serializers.CharField(required=False, allow_blank=True, max_length=24)
 
     class Meta:
         model = User
-        fields = ['email', 'username', 'first_name', 'last_name', 'phone', 'password', 'confirm_password']
+        fields = ['email', 'username', 'first_name', 'last_name', 'phone', 'referral_code', 'password', 'confirm_password']
 
     def validate_email(self, value):
         normalized = value.strip().lower()
@@ -61,10 +62,48 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         phone = validated_data.pop('phone', '')
+        referral_code_str = (validated_data.pop('referral_code', '') or '').strip().upper()
         validated_data.pop('confirm_password')
         password = validated_data.pop('password')
         user = User.objects.create_user(password=password, **validated_data)
         CustomerProfile.objects.create(user=user, phone=phone)
+
+        from engagement.models import LoyaltyAccount, LoyaltyTransaction, Notification, Referral, ReferralCode
+        new_loyalty, _ = LoyaltyAccount.objects.get_or_create(user=user)
+        ReferralCode.objects.get_or_create(user=user)
+
+        if referral_code_str:
+            ref_obj = ReferralCode.objects.filter(code=referral_code_str).select_related('user').first()
+            if ref_obj and ref_obj.user_id != user.id:
+                Referral.objects.create(referrer=ref_obj.user, referred_user=user, bonus_points=250)
+                ref_loyalty, _ = LoyaltyAccount.objects.get_or_create(user=ref_obj.user)
+                ref_loyalty.points_balance += 250
+                ref_loyalty.lifetime_earned += 250
+                ref_loyalty.save()
+                LoyaltyTransaction.objects.create(
+                    account=ref_loyalty,
+                    points_delta=250,
+                    tx_type=LoyaltyTransaction.TYPE_REFERRAL_BONUS,
+                    reference=user.email,
+                    note=f'Referral bonus for inviting {user.email}',
+                )
+                new_loyalty.points_balance += 150
+                new_loyalty.lifetime_earned += 150
+                new_loyalty.save()
+                LoyaltyTransaction.objects.create(
+                    account=new_loyalty,
+                    points_delta=150,
+                    tx_type=LoyaltyTransaction.TYPE_REFERRAL_BONUS,
+                    reference=referral_code_str,
+                    note=f'Welcome bonus via referral {referral_code_str}',
+                )
+                Notification.objects.create(
+                    user=ref_obj.user,
+                    title='Referral Bonus Credited!',
+                    message=f'You earned 250 ElectroNova loyalty points because {user.email} joined with your code.',
+                    category='LOYALTY',
+                    link='/dashboard',
+                )
         return user
 
 
