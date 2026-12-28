@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { AlertTriangle, CreditCard, Lock, ShieldCheck, Tag } from 'lucide-react';
+import { AlertTriangle, CreditCard, Lock, ShieldCheck, Tag, UserCheck } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
@@ -8,8 +8,8 @@ import { useToast } from '../context/ToastContext';
 import { extractApiError, formatINR } from '../utils/format';
 
 export function CheckoutPage() {
-  const { user } = useAuth();
-  const { cart, fetchCartAndWishlist } = useCart();
+  const { user, isAuthenticated } = useAuth();
+  const { cart, clearCart, fetchCartAndWishlist } = useCart();
   const { showToast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
@@ -35,6 +35,7 @@ export function CheckoutPage() {
   });
 
   useEffect(() => {
+    if (!isAuthenticated) return;
     api
       .get('/auth/addresses/')
       .then((res) => {
@@ -57,7 +58,7 @@ export function CheckoutPage() {
         }
       })
       .catch(() => {});
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     if (couponCode && Number(cart.subtotal) > 0) {
@@ -118,12 +119,21 @@ export function CheckoutPage() {
 
     setProcessing(true);
     try {
-      const res = await api.post('/orders/checkout/', {
+      const payload = {
         ...form,
         coupon_code: appliedCoupon ? appliedCoupon.code : '',
-      });
+      };
+      if (!isAuthenticated) {
+        payload.items = cart.items.map((item) => ({
+          product_id: item.product,
+          quantity: item.quantity,
+        }));
+      }
 
-      const { order, razorpay } = res.data;
+      const res = await api.post('/orders/checkout/', payload);
+      const { order, razorpay, guest_token } = res.data;
+      const guestQuery = !isAuthenticated && guest_token ? `&token=${encodeURIComponent(guest_token)}` : '';
+      const orderPath = `/orders/${order.order_number}`;
 
       const options = {
         key: razorpay.key_id,
@@ -140,13 +150,18 @@ export function CheckoutPage() {
               razorpay_order_id: rzpResponse.razorpay_order_id,
               razorpay_payment_id: rzpResponse.razorpay_payment_id,
               razorpay_signature: rzpResponse.razorpay_signature,
+              guest_token: !isAuthenticated ? guest_token : undefined,
             });
-            await fetchCartAndWishlist();
+            if (!isAuthenticated) {
+              await clearCart();
+            } else {
+              await fetchCartAndWishlist();
+            }
             showToast('Payment verified! Your ElectroNova order is confirmed.');
-            navigate(`/orders/${order.order_number}?paid=true`);
+            navigate(`${orderPath}?paid=true${guestQuery}`);
           } catch (verifyErr) {
             showToast(extractApiError(verifyErr, 'Payment verification failed.'), 'error');
-            navigate(`/orders/${order.order_number}`);
+            navigate(`${orderPath}${guestQuery ? `?token=${encodeURIComponent(guest_token)}` : ''}`);
           } finally {
             setProcessing(false);
           }
@@ -158,13 +173,14 @@ export function CheckoutPage() {
                 razorpay_order_id: razorpay.order_id,
                 error_code: 'MODAL_DISMISSED',
                 error_description: 'Payment popup closed before completion.',
+                guest_token: !isAuthenticated ? guest_token : undefined,
               });
             } catch {
               // Ignore
             }
             setProcessing(false);
             showToast('Payment was cancelled. You can retry anytime from your order page.', 'info');
-            navigate(`/orders/${order.order_number}`);
+            navigate(`${orderPath}${guestQuery ? `?token=${encodeURIComponent(guest_token)}` : ''}`);
           },
         },
       };
@@ -178,6 +194,7 @@ export function CheckoutPage() {
             razorpay_payment_id: errMeta.metadata?.payment_id,
             error_code: errMeta.code || 'PAYMENT_FAILED',
             error_description: errMeta.description || 'Payment failed.',
+            guest_token: !isAuthenticated ? guest_token : undefined,
           });
         } catch {
           // Ignore
@@ -198,19 +215,27 @@ export function CheckoutPage() {
       <div className="max-w-2xl mx-auto px-4 py-20 text-center space-y-4">
         <h1 className="font-display text-3xl font-bold text-white">No Items to Checkout</h1>
         <p className="text-sm text-silver-400">Add electronics to your cart before proceeding to checkout.</p>
-        <Link to="/shop" className="btn-primary inline-flex">
-          Browse Store
-        </Link>
+        <Link to="/shop" className="btn-primary inline-flex">Browse Store</Link>
       </div>
     );
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-      <h1 className="font-display text-3xl font-bold text-white mb-8">Secure Checkout</h1>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="font-display text-3xl font-bold text-white">Secure Checkout</h1>
+        {!isAuthenticated && (
+          <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-purple-electric/15 border border-purple-electric/35 text-xs text-purple-glow">
+            <UserCheck className="w-4 h-4" /> Guest Checkout Enabled •{' '}
+            <Link to="/login" state={{ from: { pathname: '/checkout' } }} className="underline text-white">
+              Sign in for saved addresses
+            </Link>
+          </div>
+        )}
+      </div>
 
       {checkoutError && (
-        <div className="mb-6 p-4 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 flex items-start gap-3 text-sm">
+        <div className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 flex items-start gap-3 text-sm">
           <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
           <div>{checkoutError}</div>
         </div>
@@ -218,7 +243,6 @@ export function CheckoutPage() {
 
       <form onSubmit={handleCheckoutAndPay} className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-2 space-y-6">
-          {/* Saved Address Pills */}
           {addresses.length > 0 && (
             <div className="glass-card p-5 space-y-3">
               <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-silver-300">
@@ -241,115 +265,65 @@ export function CheckoutPage() {
             </div>
           )}
 
-          {/* Shipping Details */}
           <div className="glass-card p-6 space-y-4">
             <h2 className="font-display text-xl font-semibold text-white">Shipping & Contact Details</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs text-silver-400 mb-1">Full Name</label>
-                <input
-                  required
-                  value={form.shipping_full_name}
-                  onChange={(e) => setForm({ ...form, shipping_full_name: e.target.value })}
-                  className="input-field"
-                />
+                <input required value={form.shipping_full_name} onChange={(e) => setForm({ ...form, shipping_full_name: e.target.value })} className="input-field" />
               </div>
               <div>
                 <label className="block text-xs text-silver-400 mb-1">Phone Number</label>
-                <input
-                  required
-                  value={form.shipping_phone}
-                  onChange={(e) => setForm({ ...form, shipping_phone: e.target.value })}
-                  className="input-field"
-                />
+                <input required value={form.shipping_phone} onChange={(e) => setForm({ ...form, shipping_phone: e.target.value })} className="input-field" />
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs text-silver-400 mb-1">Email for Invoice & Updates</label>
-                <input
-                  type="email"
-                  required
-                  value={form.shipping_email}
-                  onChange={(e) => setForm({ ...form, shipping_email: e.target.value })}
-                  className="input-field"
-                />
+                <input type="email" required value={form.shipping_email} onChange={(e) => setForm({ ...form, shipping_email: e.target.value })} className="input-field" />
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs text-silver-400 mb-1">Address Line 1</label>
-                <input
-                  required
-                  value={form.shipping_address_line1}
-                  onChange={(e) => setForm({ ...form, shipping_address_line1: e.target.value })}
-                  className="input-field"
-                />
+                <input required value={form.shipping_address_line1} onChange={(e) => setForm({ ...form, shipping_address_line1: e.target.value })} className="input-field" />
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs text-silver-400 mb-1">Address Line 2 (Optional)</label>
-                <input
-                  value={form.shipping_address_line2}
-                  onChange={(e) => setForm({ ...form, shipping_address_line2: e.target.value })}
-                  className="input-field"
-                />
+                <input value={form.shipping_address_line2} onChange={(e) => setForm({ ...form, shipping_address_line2: e.target.value })} className="input-field" />
               </div>
               <div>
                 <label className="block text-xs text-silver-400 mb-1">City</label>
-                <input
-                  required
-                  value={form.shipping_city}
-                  onChange={(e) => setForm({ ...form, shipping_city: e.target.value })}
-                  className="input-field"
-                />
+                <input required value={form.shipping_city} onChange={(e) => setForm({ ...form, shipping_city: e.target.value })} className="input-field" />
               </div>
               <div>
                 <label className="block text-xs text-silver-400 mb-1">State</label>
-                <input
-                  required
-                  value={form.shipping_state}
-                  onChange={(e) => setForm({ ...form, shipping_state: e.target.value })}
-                  className="input-field"
-                />
+                <input required value={form.shipping_state} onChange={(e) => setForm({ ...form, shipping_state: e.target.value })} className="input-field" />
               </div>
               <div>
                 <label className="block text-xs text-silver-400 mb-1">Postal Code</label>
-                <input
-                  required
-                  value={form.shipping_postal_code}
-                  onChange={(e) => setForm({ ...form, shipping_postal_code: e.target.value })}
-                  className="input-field"
-                />
+                <input required value={form.shipping_postal_code} onChange={(e) => setForm({ ...form, shipping_postal_code: e.target.value })} className="input-field" />
               </div>
               <div>
                 <label className="block text-xs text-silver-400 mb-1">Country</label>
-                <input
-                  required
-                  value={form.shipping_country}
-                  onChange={(e) => setForm({ ...form, shipping_country: e.target.value })}
-                  className="input-field"
-                />
+                <input required value={form.shipping_country} onChange={(e) => setForm({ ...form, shipping_country: e.target.value })} className="input-field" />
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs text-silver-400 mb-1">Delivery Instructions (Optional)</label>
-                <input
-                  value={form.notes}
-                  onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                  placeholder="Gate code, preferred delivery slot, etc."
-                  className="input-field"
-                />
+                <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Gate code, preferred delivery slot, etc." className="input-field" />
               </div>
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-silver-300 cursor-pointer pt-1">
-              <input
-                type="checkbox"
-                checked={form.save_address}
-                onChange={(e) => setForm({ ...form, save_address: e.target.checked })}
-                className="rounded border-white/20 bg-obsidian-800 text-purple-electric"
-              />
-              Save this delivery address to my profile
-            </label>
+            {isAuthenticated && (
+              <label className="flex items-center gap-2 text-xs text-silver-300 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={form.save_address}
+                  onChange={(e) => setForm({ ...form, save_address: e.target.checked })}
+                  className="rounded border-white/20 bg-obsidian-800 text-purple-electric"
+                />
+                Save this delivery address to my profile
+              </label>
+            )}
           </div>
         </div>
 
-        {/* Summary & Razorpay Trigger */}
         <div className="glass-card p-6 h-fit space-y-5">
           <h2 className="font-display text-xl font-bold text-white">Order Summary</h2>
 
