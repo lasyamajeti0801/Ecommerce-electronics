@@ -8,9 +8,11 @@ import {
   Gamepad2,
   Headphones,
   Laptop,
+  Layers,
   Mail,
   Monitor,
   Shield,
+  ShoppingCart,
   Smartphone,
   Sparkles,
   Star,
@@ -23,8 +25,10 @@ import api from '../api/client';
 import { HeroScene3D } from '../components/HeroScene3D';
 import { ProductCard } from '../components/ProductCard';
 import { ProductCardSkeleton } from '../components/LoadingSpinner';
+import { useAuth } from '../context/AuthContext';
+import { useCart } from '../context/CartContext';
 import { useToast } from '../context/ToastContext';
-import { extractApiError } from '../utils/format';
+import { extractApiError, formatINR } from '../utils/format';
 
 const CATEGORY_ICONS = {
   Smartphone,
@@ -39,6 +43,7 @@ const CATEGORY_ICONS = {
 };
 
 function ProductSection({ title, subtitle, products, loading, viewAllLink }) {
+  if (!loading && (!products || products.length === 0)) return null;
   return (
     <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
@@ -66,13 +71,18 @@ function ProductSection({ title, subtitle, products, loading, viewAllLink }) {
 }
 
 export function HomePage() {
+  const { isAuthenticated } = useAuth();
+  const { addToCart, fetchCartAndWishlist } = useCart();
   const { showToast } = useToast();
+
   const [categories, setCategories] = useState([]);
   const [trending, setTrending] = useState([]);
   const [bestsellers, setBestsellers] = useState([]);
   const [latest, setLatest] = useState([]);
   const [offers, setOffers] = useState([]);
   const [recommended, setRecommended] = useState([]);
+  const [recentlyViewed, setRecentlyViewed] = useState([]);
+  const [bundles, setBundles] = useState([]);
   const [reviews, setReviews] = useState([]);
   const [coupons, setCoupons] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -83,25 +93,39 @@ export function HomePage() {
     let active = true;
     async function loadHomeData() {
       try {
-        const [catRes, trendRes, bestRes, latestRes, offerRes, featRes, revRes, coupRes] = await Promise.all([
+        const requests = [
           api.get('/categories/'),
           api.get('/products/?trending=true'),
           api.get('/products/?bestseller=true'),
           api.get('/products/?ordering=-created_at'),
           api.get('/products/?on_sale=true'),
-          api.get('/products/?featured=true'),
+          api.get('/products/recommendations/'),
+          api.get('/products/bundles/'),
           api.get('/reviews/featured/'),
           api.get('/coupons/active/'),
-        ]);
+        ];
+        const [catRes, trendRes, bestRes, latestRes, offerRes, recRes, bunRes, revRes, coupRes] = await Promise.all(requests);
         if (!active) return;
         setCategories(catRes.data);
         setTrending(trendRes.data.results || []);
         setBestsellers(bestRes.data.results || []);
         setLatest(latestRes.data.results || []);
         setOffers(offerRes.data.results || []);
-        setRecommended(featRes.data.results || []);
+        setRecommended(recRes.data || []);
+        setBundles(bunRes.data || []);
         setReviews(revRes.data || []);
         setCoupons(coupRes.data || []);
+
+        if (isAuthenticated) {
+          api.get('/products/recently-viewed/').then((r) => active && setRecentlyViewed(r.data || [])).catch(() => {});
+        } else {
+          try {
+            const localRv = JSON.parse(localStorage.getItem('electronova_recently_viewed') || '[]');
+            setRecentlyViewed(localRv);
+          } catch {
+            setRecentlyViewed([]);
+          }
+        }
       } catch {
         // Silently degrade if backend unreachable
       } finally {
@@ -112,7 +136,23 @@ export function HomePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isAuthenticated]);
+
+  const handleAddBundle = async (bundle) => {
+    if (isAuthenticated) {
+      try {
+        await api.post(`/products/bundles/${bundle.slug}/add-to-cart/`);
+        await fetchCartAndWishlist();
+        showToast(`${bundle.name} items added to your cart!`);
+      } catch (err) {
+        showToast(extractApiError(err, 'Could not add bundle to cart.'), 'error');
+      }
+      return;
+    }
+    for (const bi of bundle.items) {
+      await addToCart(bi.product_detail, bi.quantity);
+    }
+  };
 
   const handleNewsletter = async (e) => {
     e.preventDefault();
@@ -161,8 +201,8 @@ export function HomePage() {
               <Link to="/shop" className="btn-primary px-7 py-3 text-sm">
                 Explore Store <ArrowRight className="w-4 h-4" />
               </Link>
-              <Link to="/shop?on_sale=true" className="btn-secondary px-7 py-3 text-sm">
-                View Active Offers
+              <Link to="/compare" className="btn-secondary px-7 py-3 text-sm">
+                Compare Specs
               </Link>
             </div>
 
@@ -261,6 +301,59 @@ export function HomePage() {
         viewAllLink="/shop?trending=true"
       />
 
+      {/* Curated Product Bundles */}
+      {bundles.length > 0 && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+          <div className="mb-8">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white flex items-center gap-2.5">
+              <Layers className="w-6 h-6 text-purple-glow" /> Curated Hardware Bundles
+            </h2>
+            <p className="text-sm text-silver-400 mt-1">Complete studio and esports setups with instant multi-item savings</p>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {bundles.map((bundle) => (
+              <div key={bundle.id} className="glass-card p-6 space-y-5 border-purple-electric/25">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-purple-electric/20 text-purple-glow border border-purple-electric/35">
+                      Save {Math.round(Number(bundle.bundle_discount_percent))}% Bundle
+                    </span>
+                    <h3 className="font-display text-xl font-bold text-white mt-2">{bundle.name}</h3>
+                    <p className="text-xs text-silver-400 mt-1">{bundle.description}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="font-display text-xl font-bold text-white">{formatINR(bundle.bundle_price)}</div>
+                    <div className="text-xs text-silver-500 line-through">{formatINR(bundle.regular_total)}</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {bundle.items.map((bi) => (
+                    <Link
+                      key={bi.id}
+                      to={`/product/${bi.product_detail.slug}`}
+                      className="p-2.5 rounded-xl bg-obsidian-950/70 border border-white/10 hover:border-purple-electric/40 flex items-center gap-2.5"
+                    >
+                      {bi.product_detail.primary_image && (
+                        <img src={bi.product_detail.primary_image} alt={bi.product_detail.name} className="w-10 h-10 rounded-lg object-cover shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-white truncate">{bi.product_detail.name}</div>
+                        <div className="text-[11px] text-silver-400">{formatINR(bi.product_detail.discounted_price)}</div>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+
+                <button type="button" onClick={() => handleAddBundle(bundle)} className="btn-primary w-full">
+                  <ShoppingCart className="w-4 h-4" /> Add Bundle to Cart
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <ProductSection
         title="Best Sellers"
         subtitle="Proven flagship favorites backed by verified customer ratings"
@@ -287,11 +380,20 @@ export function HomePage() {
 
       <ProductSection
         title="Recommended for You"
-        subtitle="Architect-selected systems and everyday precision tools"
+        subtitle="Personalized hardware picks tailored to your browsing & orders"
         products={recommended}
         loading={loading}
         viewAllLink="/shop?featured=true"
       />
+
+      {recentlyViewed.length > 0 && (
+        <ProductSection
+          title="Recently Viewed"
+          subtitle="Pick up right where you left off"
+          products={recentlyViewed}
+          loading={false}
+        />
+      )}
 
       {/* Customer Reviews */}
       {reviews.length > 0 && (
