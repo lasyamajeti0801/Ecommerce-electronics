@@ -69,8 +69,13 @@ class Order(models.Model):
     # Exact server-computed Decimal financials
     subtotal = models.DecimalField(max_digits=12, decimal_places=2)
     discount_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    loyalty_points_used = models.PositiveIntegerField(default=0)
+    loyalty_discount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    gift_card_code = models.CharField(max_length=32, blank=True)
+    gift_card_discount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
     shipping_charge = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
     total_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    is_preorder = models.BooleanField(default=False)
 
     coupon = models.ForeignKey(Coupon, on_delete=models.SET_NULL, null=True, blank=True)
     coupon_code = models.CharField(max_length=40, blank=True)
@@ -144,3 +149,45 @@ class ReturnRequest(models.Model):
 
     def __str__(self):
         return f'Return({self.order.order_number} - {self.status})'
+
+
+class ShipmentEvent(models.Model):
+    """Granular shipment tracking checkpoint for an order."""
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='shipment_events')
+    status = models.CharField(max_length=40)
+    location = models.CharField(max_length=120, default='Bengaluru Central Hub')
+    description = models.CharField(max_length=255)
+    timestamp = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['timestamp']
+
+
+class RefundTransaction(models.Model):
+    """Refund ledger linked to an Order and optional ReturnRequest."""
+
+    STATUS_INITIATED = 'INITIATED'
+    STATUS_PROCESSED = 'PROCESSED'
+    STATUS_FAILED = 'FAILED'
+    STATUSES = [
+        (STATUS_INITIATED, 'Initiated'),
+        (STATUS_PROCESSED, 'Processed'),
+        (STATUS_FAILED, 'Failed'),
+    ]
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='refunds')
+    return_request = models.ForeignKey(
+        ReturnRequest, on_delete=models.SET_NULL, null=True, blank=True, related_name='refunds'
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    razorpay_refund_id = models.CharField(max_length=120, blank=True)
+    status = models.CharField(max_length=16, choices=STATUSES, default=STATUS_PROCESSED)
+    reason = models.CharField(max_length=255, blank=True)
+    processed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']

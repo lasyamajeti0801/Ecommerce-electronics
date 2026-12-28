@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Order, OrderItem, ReturnRequest
+from .models import Order, OrderItem, RefundTransaction, ReturnRequest, ShipmentEvent
 
 
 class OrderItemInline(admin.TabularInline):
@@ -18,3 +18,5 @@ class OrderAdmin(admin.ModelAdmin):
 
 
 admin.site.register(ReturnRequest)
+admin.site.register(ShipmentEvent)
+admin.site.register(RefundTransaction)
