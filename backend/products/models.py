@@ -22,6 +22,12 @@ class Product(models.Model):
         decimal_places=2,
         validators=[MinValueValidator(Decimal('0.01'))],
     )
+    cost_price = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        validators=[MinValueValidator(Decimal('0.00'))],
+    )
     discount_percent = models.DecimalField(
         max_digits=5,
         decimal_places=2,
@@ -30,6 +36,9 @@ class Product(models.Model):
     )
     stock_quantity = models.PositiveIntegerField(default=0)
     low_stock_threshold = models.PositiveIntegerField(default=5)
+    is_preorder = models.BooleanField(default=False)
+    release_date = models.DateField(null=True, blank=True)
+    preorder_limit = models.PositiveIntegerField(default=50)
     warranty_months = models.PositiveIntegerField(default=12)
     warranty_details = models.CharField(
         max_length=255,
