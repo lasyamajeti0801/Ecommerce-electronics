@@ -205,15 +205,16 @@ Razorpay cannot reach `127.0.0.1` directly for webhooks. To test `POST /api/paym
 
 ## 9. Running Automated Tests
 
-### Backend Test Suite (Auth, Permissions, Products, Cart, Checkout, Razorpay Signatures & Webhooks)
+### Backend Test Suite (Auth, Permissions, Products, Cart, Checkout, Razorpay Signatures, Webhooks & BI)
 ```powershell
 cd backend
-.\venv\Scripts\python.exe manage.py test accounts products payments --verbosity=2
+.\venv\Scripts\python.exe manage.py test accounts products payments dashboard --verbosity=2
 ```
 
-### Frontend Production Build Check
+### Frontend Component Tests & Production Build Check
 ```powershell
 cd frontend
+npm test -- --run
 npm run build
 ```
 
