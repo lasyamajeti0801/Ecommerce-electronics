@@ -3,10 +3,13 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { AuthProvider } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
 import { CompareProvider } from './context/CompareContext';
+import { I18nProvider } from './context/I18nContext';
+import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { CompareBar } from './components/CompareBar';
+import { AIAssistantWidget } from './components/AIAssistantWidget';
 import { ProtectedRoute } from './components/ProtectedRoute';
 
 import { HomePage } from './pages/HomePage';
@@ -18,6 +21,7 @@ import { WishlistPage } from './pages/WishlistPage';
 import { SharedWishlistPage } from './pages/SharedWishlistPage';
 import { LoginPage, RegisterPage } from './pages/AuthPages';
 import { ProfilePage } from './pages/ProfilePage';
+import { PersonalDashboardPage } from './pages/PersonalDashboardPage';
 import { CheckoutPage } from './pages/CheckoutPage';
 import { OrdersPage } from './pages/OrdersPage';
 import { OrderDetailPage } from './pages/OrderDetailPage';
@@ -29,6 +33,8 @@ function AnimatedRoutes() {
   return (
     <AnimatePresence mode="wait">
       <motion.main
+        id="main-content"
+        role="main"
         key={location.pathname}
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
@@ -49,30 +55,10 @@ function AnimatedRoutes() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
 
-          <Route
-            path="/profile"
-            element={
-              <ProtectedRoute>
-                <ProfilePage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/orders"
-            element={
-              <ProtectedRoute>
-                <OrdersPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin"
-            element={
-              <ProtectedRoute requireOwner>
-                <AdminDashboardPage />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
+          <Route path="/dashboard" element={<ProtectedRoute><PersonalDashboardPage /></ProtectedRoute>} />
+          <Route path="/orders" element={<ProtectedRoute><OrdersPage /></ProtectedRoute>} />
+          <Route path="/admin" element={<ProtectedRoute requireOwner><AdminDashboardPage /></ProtectedRoute>} />
 
           <Route path="/about" element={<AboutPage />} />
           <Route path="/contact" element={<ContactPage />} />
@@ -123,20 +109,25 @@ function AnimatedRoutes() {
 export default function App() {
   return (
     <BrowserRouter>
-      <ToastProvider>
-        <AuthProvider>
-          <CartProvider>
-            <CompareProvider>
-              <div className="min-h-screen flex flex-col bg-obsidian-950 text-silver-100">
-                <Navbar />
-                <AnimatedRoutes />
-                <Footer />
-                <CompareBar />
-              </div>
-            </CompareProvider>
-          </CartProvider>
-        </AuthProvider>
-      </ToastProvider>
+      <ThemeProvider>
+        <I18nProvider>
+          <ToastProvider>
+            <AuthProvider>
+              <CartProvider>
+                <CompareProvider>
+                  <div className="min-h-screen flex flex-col bg-obsidian-950 text-silver-100">
+                    <Navbar />
+                    <AnimatedRoutes />
+                    <Footer />
+                    <CompareBar />
+                    <AIAssistantWidget />
+                  </div>
+                </CompareProvider>
+              </CartProvider>
+            </AuthProvider>
+          </ToastProvider>
+        </I18nProvider>
+      </ThemeProvider>
     </BrowserRouter>
   );
 }
