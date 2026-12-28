@@ -18,11 +18,13 @@ ElectroNova is a production-oriented, full-stack single-vendor electronics e-com
 
 ### Backend & Database
 - **Python 3.13** + **Django 6.1** + **Django REST Framework**
-- **PostgreSQL 18** (`psycopg` 3)
+- **PostgreSQL 18** (`psycopg` 3, `dj-database-url`)
 - **Django Simple JWT** (access/refresh tokens with rotation & logout blacklist)
+- **Redis & Celery** (`django-redis`, `redis`, `celery` with automatic local `LocMemCache` + `CELERY_TASK_ALWAYS_EAGER` fallbacks when `REDIS_URL`/`CELERY_BROKER_URL` are unset)
 - **Razorpay Python SDK** (server-side order creation, HMAC-SHA256 payment signature verification, and webhook verification)
 - **ReportLab** (GST-ready downloadable PDF invoices)
 - **Pillow** (validated image uploads & studio asset generation)
+- **WhiteNoise + Gunicorn** (production static asset serving and WSGI server)
 
 ---
 
@@ -48,19 +50,23 @@ learning web/
 │   ├── orders/                   # Order, OrderItem, checkout, cancellation, PDF invoice generator
 │   ├── payments/                 # Payment, WebhookEvent, Razorpay SDK & signature/webhook verification
 │   ├── reviews/                  # Product reviews & automatic rating aggregation
+│   ├── engagement/               # Loyalty points, referrals, gift cards, warranties, PIN zones, notifications, Celery tasks
+│   ├── operations/               # BI/forecasting, suppliers, POs, warehouses, CSV bulk I/O, monitoring, DB backup/restore
 │   └── dashboard/                # Owner-only analytics, order, inventory & customer management APIs
 └── frontend/
     ├── .env                      # Vite API base URL (gitignored)
     ├── .env.example
+    ├── vercel.json               # Vercel SPA rewrite & PWA header config
+    ├── public/                   # PWA manifest.webmanifest, icon.svg, sw.js service worker
     ├── package.json
     ├── index.html
     ├── tailwind.config.js
     └── src/
         ├── api/client.js         # Axios instance + JWT refresh logic
-        ├── context/              # AuthContext, CartContext, ToastContext
-        ├── components/           # Navbar, Footer, ProductCard, HeroScene3D, ProtectedRoute
-        ├── pages/                # Home, Shop, ProductDetail, Cart, Wishlist, Checkout, Orders, Auth, Info
-        └── pages/admin/          # Owner Admin Dashboard
+        ├── context/              # AuthContext, CartContext, CompareContext, ThemeContext, I18nContext, ToastContext
+        ├── components/           # Navbar, Footer, ProductCard, AIAssistantWidget, HeroScene3D, ProtectedRoute
+        ├── pages/                # Home, Shop, ProductDetail, Cart, Wishlist, Checkout, Orders, PersonalDashboard, Auth, Info
+        └── pages/admin/          # Owner Admin Dashboard (Overview, BI, Supply & Bulk Ops, Monitoring & Backup)
 ```
 
 ---
@@ -122,6 +128,17 @@ FRONTEND_URL=http://localhost:5173
 RAZORPAY_KEY_ID=rzp_test_xxxxxxxxxxxxxx
 RAZORPAY_KEY_SECRET=xxxxxxxxxxxxxxxxxxxxxx
 RAZORPAY_WEBHOOK_SECRET=your_webhook_secret
+
+# Optional Redis / Celery (falls back to LocMemCache & eager tasks if unset)
+REDIS_URL=
+CELERY_BROKER_URL=
+CELERY_RESULT_BACKEND=
+
+# Optional Gemini LLM enhancement (catalog-grounded NLP runs without it)
+GEMINI_API_KEY=
+
+# Production Database URL (used on Render; overrides DB_* when set)
+DATABASE_URL=
 ```
 
 ### Run Migrations & Seed Sample Data
@@ -205,10 +222,10 @@ Razorpay cannot reach `127.0.0.1` directly for webhooks. To test `POST /api/paym
 
 ## 9. Running Automated Tests
 
-### Backend Test Suite (Auth, Permissions, Products, Cart, Checkout, Razorpay Signatures, Webhooks & BI)
+### Backend Test Suite (Auth, Permissions, Products, Payments, BI, Engagement & Operations)
 ```powershell
 cd backend
-.\venv\Scripts\python.exe manage.py test accounts products payments dashboard --verbosity=2
+.\venv\Scripts\python.exe manage.py test accounts products payments dashboard engagement operations --verbosity=2
 ```
 
 ### Frontend Component Tests & Production Build Check
@@ -230,14 +247,38 @@ npm run build
 | Cart | `GET /api/cart/`, `POST /api/cart/add/`, `PATCH/DELETE /api/cart/items/<id>/`, `POST /api/cart/clear/` | Stock-validated persistent cart |
 | Wishlist | `GET /api/wishlist/`, `POST /api/wishlist/add/`, `DELETE /api/wishlist/remove/<product_id>/` | Persistent wishlist |
 | Coupons | `GET /api/coupons/active/`, `POST /api/coupons/validate/` | Coupon listing & validation |
-| Orders | `POST /api/orders/checkout/`, `GET /api/orders/`, `GET /api/orders/<num>/`, `POST /api/orders/<num>/cancel/`, `GET /api/orders/<num>/invoice/` | Atomic server-priced checkout, tracking, cancellation, PDF invoice |
+| Orders | `POST /api/orders/checkout/`, `GET /api/orders/`, `GET /api/orders/invoices/`, `GET /api/orders/<num>/`, `POST /api/orders/<num>/cancel/`, `GET /api/orders/<num>/invoice/` | Atomic checkout (with loyalty & gift cards), shipment events, invoice history, PDF |
 | Payments | `POST /api/payments/verify/`, `POST /api/payments/failure/`, `POST /api/payments/retry/<num>/`, `POST /api/payments/webhook/` | Razorpay signature & webhook verification |
+| AI & Shopping | `POST /api/products/ai-assistant/`, `GET /api/products/nl-search/`, `GET /api/products/compare/`, `GET /api/products/<slug>/emi/` | AI shopping advisor, NL search, AI spec verdict, EMI calculator |
+| Engagement | `GET /api/auth/personal-dashboard/`, `/api/engagement/loyalty/`, `/referrals/`, `/gift-cards/`, `/warranties/`, `/check-pincode/`, `/notifications/` | Loyalty points, referrals, gift cards, warranties, PIN checker, notifications |
 | Reviews | `GET/POST /api/reviews/product/<slug>/`, `PATCH/DELETE /api/reviews/<id>/`, `GET /api/reviews/featured/` | Verified customer reviews |
-| Owner | `GET /api/dashboard/overview/`, `GET /api/dashboard/orders/`, `GET /api/dashboard/customers/`, `GET /api/dashboard/inventory/`, `POST /api/products/<slug>/adjust-stock/` | Store owner operations |
+| Operations & Owner | `/api/health/`, `/api/operations/bi/`, `/monitoring/`, `/suppliers/`, `/purchase-orders/`, `/warehouses/`, `/stock-transfers/`, `/products/export-csv/`, `/products/import-csv/`, `/backup/` | Profit/margin BI, forecasting, supply chain, bulk CSV, health & DB snapshots |
+| Owner Dashboard | `GET /api/dashboard/overview/`, `GET /api/dashboard/orders/`, `GET /api/dashboard/customers/`, `GET /api/dashboard/inventory/`, `POST /api/products/<slug>/adjust-stock/` | Store owner operations |
 
 ---
 
-## 11. Common Errors & Solutions
+## 11. Database Backup & Recovery
+
+Create compressed `.json.gz` PostgreSQL backups inside `backend/backups/` (gitignored):
+
+```powershell
+cd backend
+.\venv\Scripts\python.exe manage.py backup_db
+.\venv\Scripts\python.exe manage.py restore_db backups\<snapshot-file>.json.gz
+```
+
+---
+
+## 12. Production Deployment Architecture (Vercel + Render)
+
+ElectroNova remains **local-first** for development (`localhost:5173` & `127.0.0.1:8000`) and includes production blueprints for later deployment:
+
+- **Backend (Render)**: Configured via `render.yaml` and `backend/build.sh` (`gunicorn electronova.wsgi:application`, `whitenoise`, managed PostgreSQL via `DATABASE_URL`, `/api/health/` health check). Set `REDIS_URL`, `CELERY_BROKER_URL`, `RAZORPAY_*`, `ALLOWED_HOSTS`, and `CORS_ALLOWED_ORIGINS` in Render Dashboard.
+- **Frontend (Vercel)**: Configured via `frontend/vercel.json` (SPA fallback rewrites, PWA `sw.js` & `manifest.webmanifest` headers). Set `VITE_API_BASE_URL` to your Render API URL (`https://<backend>.onrender.com/api`).
+
+---
+
+## 13. Common Errors & Solutions
 
 - **`Razorpay TEST MODE keys are not configured in backend/.env`**: Add `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` to `backend\.env` and restart Django.
 - **PostgreSQL authentication error (`password authentication failed`)**: Ensure `DB_PASSWORD` in `backend\.env` matches your local `postgres` user password.

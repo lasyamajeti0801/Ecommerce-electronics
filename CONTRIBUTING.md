@@ -21,7 +21,7 @@ Use descriptive prefixes for all branches:
 ```powershell
 # Backend tests
 cd backend
-.\venv\Scripts\python.exe manage.py test --verbosity=2
+.\venv\Scripts\python.exe manage.py test accounts products payments dashboard engagement operations --verbosity=2
 
 # Frontend tests & build
 cd frontend
