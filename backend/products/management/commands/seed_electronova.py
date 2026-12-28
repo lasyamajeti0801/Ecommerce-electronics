@@ -1115,6 +1115,124 @@ class Command(BaseCommand):
                 is_official=True,
             )
 
+        # 10. Cost prices for Profit/Margin BI + 1 Pre-order flagship SKU
+        for prod in products_created:
+            if prod.cost_price <= 0:
+                prod.cost_price = (prod.price * Decimal('0.70')).quantize(Decimal('0.01'))
+                prod.save(update_fields=['cost_price'])
+        if len(products_created) > 15:
+            preorder_sku = products_created[15]
+            preorder_sku.is_preorder = True
+            preorder_sku.release_date = (timezone.now() + timedelta(days=14)).date()
+            preorder_sku.save(update_fields=['is_preorder', 'release_date'])
+
+        # 11. Engagement: DeliveryZones, Loyalty, ReferralCode, Sample GiftCard & Notification
+        from engagement.models import (
+            DeliveryZone,
+            GiftCard,
+            GiftCardTransaction,
+            LoyaltyAccount,
+            LoyaltyTransaction,
+            Notification,
+            ReferralCode,
+        )
+        from operations.models import Supplier, Warehouse, WarehouseStock
+        from orders.models import ShipmentEvent
+
+        zones = [
+            ('560', 'Bengaluru', 'Karnataka', 2, True, True),
+            ('400', 'Mumbai', 'Maharashtra', 2, True, True),
+            ('110', 'New Delhi', 'Delhi', 2, True, True),
+            ('122', 'Gurugram', 'Haryana', 2, True, True),
+            ('500', 'Hyderabad', 'Telangana', 3, True, True),
+            ('600', 'Chennai', 'Tamil Nadu', 3, True, True),
+            ('411', 'Pune', 'Maharashtra', 3, True, True),
+            ('700', 'Kolkata', 'West Bengal', 4, False, True),
+        ]
+        for prefix, city, state, days, exp, cod in zones:
+            DeliveryZone.objects.get_or_create(
+                pin_prefix=prefix,
+                defaults={'city': city, 'state': state, 'estimated_days': days, 'express_available': exp, 'cod_available': cod},
+            )
+
+        for usr, pts in ((customer, 1250), (reviewer2, 500), (owner, 1000)):
+            lacc, l_created = LoyaltyAccount.objects.get_or_create(
+                user=usr, defaults={'points_balance': pts, 'lifetime_earned': pts}
+            )
+            if l_created:
+                LoyaltyTransaction.objects.create(
+                    account=lacc,
+                    points_delta=pts,
+                    tx_type=LoyaltyTransaction.TYPE_ADJUST,
+                    reference='WELCOME-SEED',
+                    note='ElectroNova Insider starting reward points',
+                )
+            ReferralCode.objects.get_or_create(user=usr)
+
+        gc, gc_created = GiftCard.objects.get_or_create(
+            code='EN-GIFT-DEMO2026',
+            defaults={
+                'purchaser': owner,
+                'recipient_email': customer.email,
+                'initial_balance': Decimal('2000.00'),
+                'current_balance': Decimal('2000.00'),
+                'message': 'Welcome to ElectroNova Insider Hardware!',
+                'expires_at': timezone.now() + timedelta(days=365),
+            },
+        )
+        if gc_created:
+            GiftCardTransaction.objects.create(gift_card=gc, amount=Decimal('2000.00'), tx_type='ISSUE')
+
+        Notification.objects.get_or_create(
+            user=customer,
+            title='Welcome to ElectroNova Rewards!',
+            defaults={
+                'message': 'You have 1,250 loyalty points and a ₹2,000 digital gift card (EN-GIFT-DEMO2026).',
+                'category': 'LOYALTY',
+                'link': '/dashboard',
+            },
+        )
+
+        # 12. Operations: Warehouses & Suppliers
+        wh_blr, _ = Warehouse.objects.get_or_create(
+            code='BLR-HUB-01', defaults={'name': 'Bengaluru Central Fulfillment', 'city': 'Bengaluru', 'is_primary': True}
+        )
+        Warehouse.objects.get_or_create(
+            code='DEL-HUB-02', defaults={'name': 'Delhi NCR North Hub', 'city': 'Gurugram', 'is_primary': False}
+        )
+        for prod in products_created[:10]:
+            WarehouseStock.objects.get_or_create(warehouse=wh_blr, product=prod, defaults={'quantity': prod.stock_quantity})
+
+        Supplier.objects.get_or_create(
+            name='Ingram Micro India Tech Distributors',
+            defaults={
+                'contact_person': 'Suresh Iyer',
+                'email': 'procurement@ingram-demo.in',
+                'phone': '+91 80 4001 9900',
+                'gstin': '29AABCI1234F1Z5',
+                'address': 'Whitefield Industrial Area, Bengaluru',
+                'lead_time_days': 4,
+            },
+        )
+        Supplier.objects.get_or_create(
+            name='Redington Flagship Hardware Supply',
+            defaults={
+                'contact_person': 'Ananya Rao',
+                'email': 'orders@redington-demo.in',
+                'phone': '+91 44 4224 3300',
+                'gstin': '33AABCR5678G1Z2',
+                'address': 'Guindy Tech Park, Chennai',
+                'lead_time_days': 5,
+            },
+        )
+
+        for ord_obj in Order.objects.all():
+            ShipmentEvent.objects.get_or_create(
+                order=ord_obj,
+                status=ord_obj.status,
+                defaults={'location': 'Bengaluru Hub', 'description': f'Order {ord_obj.get_status_display()}'},
+            )
+
         self.stdout.write(
             self.style.SUCCESS(
                 f'Successfully seeded {Category.objects.count()} categories, '
