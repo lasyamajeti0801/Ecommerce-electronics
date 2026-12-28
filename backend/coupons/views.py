@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 
 from accounts.permissions import IsStoreOwner
 from cart.models import Cart
+from dashboard.models import log_admin_action
 from .models import Coupon
 from .serializers import CouponSerializer
 
@@ -27,7 +28,7 @@ class ActiveCouponListView(generics.ListAPIView):
 
 
 class CouponValidateView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
 
     def post(self, request):
         code = (request.data.get('code') or '').strip().upper()
@@ -44,9 +45,11 @@ class CouponValidateView(APIView):
                 subtotal = Decimal(str(raw_subtotal))
             except Exception:
                 return Response({'detail': 'Invalid subtotal.'}, status=status.HTTP_400_BAD_REQUEST)
-        else:
+        elif request.user.is_authenticated:
             cart = Cart.objects.filter(user=request.user).prefetch_related('items__product').first()
             subtotal = cart.subtotal if cart else Decimal('0.00')
+        else:
+            return Response({'detail': 'Subtotal is required for guest coupon validation.'}, status=status.HTTP_400_BAD_REQUEST)
 
         valid, error_msg = coupon.is_valid_now(subtotal)
         if not valid:
@@ -71,8 +74,21 @@ class CouponManageListCreateView(generics.ListCreateAPIView):
     queryset = Coupon.objects.all()
     pagination_class = None
 
+    def perform_create(self, serializer):
+        coupon = serializer.save()
+        log_admin_action(self.request.user, 'COUPON_CREATED', 'Coupon', coupon.code)
+
 
 class CouponManageDetailView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = [IsStoreOwner]
     serializer_class = CouponSerializer
     queryset = Coupon.objects.all()
+
+    def perform_update(self, serializer):
+        coupon = serializer.save()
+        log_admin_action(self.request.user, 'COUPON_UPDATED', 'Coupon', coupon.code)
+
+    def perform_destroy(self, instance):
+        code = instance.code
+        instance.delete()
+        log_admin_action(self.request.user, 'COUPON_DELETED', 'Coupon', code)

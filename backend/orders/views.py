@@ -4,80 +4,119 @@ from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions, status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from accounts.models import Address
 from accounts.permissions import IsStoreOwner
 from cart.models import Cart
 from coupons.models import Coupon
+from dashboard.models import log_admin_action
 from payments.razorpay_service import RazorpayNotConfiguredError, create_razorpay_order_for_order
-from products.models import InventoryTransaction, Product
+from products.models import InventoryTransaction, Product, ProductVariant
 from .invoice import build_invoice_pdf
-from .models import Order, OrderItem
-from .serializers import CheckoutInputSerializer, OrderSerializer
+from .models import Order, OrderItem, ReturnRequest
+from .serializers import CheckoutInputSerializer, OrderSerializer, ReturnRequestSerializer
+
+
+def _authorize_order_access(request, order: Order):
+    if request.user.is_authenticated and (order.user_id == request.user.id or request.user.is_store_owner):
+        return
+    token = (request.query_params.get('token') or request.data.get('guest_token') or '').strip()
+    if token and str(order.guest_access_token) == token:
+        return
+    raise PermissionDenied('Not authorized to access this order.')
 
 
 class CheckoutCreateOrderView(APIView):
     """
-    Validate cart, compute prices strictly server-side, create a PENDING_PAYMENT order,
-    and initiate a Razorpay order using the Razorpay Python SDK.
+    Validate cart (or guest items), compute prices strictly server-side,
+    create a PENDING_PAYMENT order, and initiate a Razorpay order.
     """
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'checkout'
 
     def post(self, request):
         serializer = CheckoutInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        explicit_items = data.get('items')
 
         try:
             with transaction.atomic():
-                cart = Cart.objects.filter(user=request.user).first()
-                if not cart:
+                requested_lines = []
+                if explicit_items:
+                    for entry in explicit_items:
+                        requested_lines.append((entry['product_id'], entry['quantity'], entry.get('variant_id')))
+                elif request.user.is_authenticated:
+                    cart = Cart.objects.filter(user=request.user).first()
+                    if not cart:
+                        return Response({'detail': 'Your cart is empty.'}, status=status.HTTP_400_BAD_REQUEST)
+                    for ci in cart.items.order_by('id'):
+                        requested_lines.append((ci.product_id, ci.quantity, None))
+                else:
+                    return Response(
+                        {'detail': 'Guest checkout requires an items list.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                if not requested_lines:
                     return Response({'detail': 'Your cart is empty.'}, status=status.HTTP_400_BAD_REQUEST)
 
-                cart_items = list(cart.items.select_related('product').order_by('id'))
-                if not cart_items:
-                    return Response({'detail': 'Your cart is empty.'}, status=status.HTTP_400_BAD_REQUEST)
-
-                product_ids = [ci.product_id for ci in cart_items]
+                product_ids = [pid for pid, _, _ in requested_lines]
                 locked_products = {
-                    p.id: p
-                    for p in Product.objects.select_for_update().filter(id__in=product_ids)
+                    p.id: p for p in Product.objects.select_for_update().filter(id__in=product_ids)
                 }
 
                 subtotal = Decimal('0.00')
                 order_items_to_create = []
-                for ci in cart_items:
-                    product = locked_products.get(ci.product_id)
+                for pid, qty, variant_id in requested_lines:
+                    product = locked_products.get(pid)
                     if not product or not product.is_active:
                         return Response(
-                            {'detail': f'{ci.product.name} is no longer available.'},
+                            {'detail': 'One of the selected products is no longer available.'},
                             status=status.HTTP_400_BAD_REQUEST,
                         )
-                    if product.stock_quantity < ci.quantity:
+                    if product.stock_quantity < qty:
                         return Response(
                             {
                                 'detail': (
                                     f'Insufficient stock for {product.name}. '
-                                    f'Requested {ci.quantity}, available {product.stock_quantity}.'
+                                    f'Requested {qty}, available {product.stock_quantity}.'
                                 )
                             },
                             status=status.HTTP_400_BAD_REQUEST,
                         )
+
+                    variant_name = ''
+                    sku = product.sku
                     final_unit = product.discounted_price
-                    line_total = final_unit * ci.quantity
+                    if variant_id:
+                        variant = ProductVariant.objects.filter(
+                            pk=variant_id, product=product, is_active=True
+                        ).first()
+                        if not variant:
+                            return Response({'detail': 'Selected product variant is invalid.'}, status=status.HTTP_400_BAD_REQUEST)
+                        variant_name = variant.name
+                        sku = variant.sku
+                        final_unit = variant.effective_price
+
+                    line_total = final_unit * qty
                     subtotal += line_total
                     order_items_to_create.append(
                         OrderItem(
                             product=product,
                             product_name=product.name,
-                            product_sku=product.sku,
+                            variant_name=variant_name,
+                            product_sku=sku,
                             unit_price=product.price,
                             discount_percent=product.discount_percent,
                             final_unit_price=final_unit,
-                            quantity=ci.quantity,
+                            quantity=qty,
                             line_total=line_total,
                         )
                     )
@@ -103,8 +142,9 @@ class CheckoutCreateOrderView(APIView):
                 )
                 total_amount = (discounted_subtotal + shipping_charge).quantize(Decimal('0.01'))
 
+                order_user = request.user if request.user.is_authenticated else None
                 order = Order.objects.create(
-                    user=request.user,
+                    user=order_user,
                     shipping_full_name=data['shipping_full_name'],
                     shipping_phone=data['shipping_phone'],
                     shipping_email=data['shipping_email'],
@@ -127,9 +167,9 @@ class CheckoutCreateOrderView(APIView):
                     item.order = order
                 OrderItem.objects.bulk_create(order_items_to_create)
 
-                if data.get('save_address'):
+                if order_user and data.get('save_address'):
                     Address.objects.create(
-                        user=request.user,
+                        user=order_user,
                         full_name=data['shipping_full_name'],
                         phone=data['shipping_phone'],
                         address_line1=data['shipping_address_line1'],
@@ -138,7 +178,7 @@ class CheckoutCreateOrderView(APIView):
                         state=data['shipping_state'],
                         postal_code=data['shipping_postal_code'],
                         country=data.get('shipping_country', 'India'),
-                        is_default=not Address.objects.filter(user=request.user).exists(),
+                        is_default=not Address.objects.filter(user=order_user).exists(),
                     )
 
                 razorpay_payload = create_razorpay_order_for_order(order)
@@ -155,6 +195,7 @@ class CheckoutCreateOrderView(APIView):
         return Response(
             {
                 'order': OrderSerializer(order, context={'request': request}).data,
+                'guest_token': str(order.guest_access_token),
                 'razorpay': razorpay_payload,
             },
             status=status.HTTP_201_CREATED,
@@ -168,32 +209,30 @@ class CustomerOrderListView(generics.ListAPIView):
     def get_queryset(self):
         return (
             Order.objects.filter(user=self.request.user)
-            .prefetch_related('items__product__images')
+            .prefetch_related('items__product__images', 'return_requests')
             .select_related('payment')
         )
 
 
-class CustomerOrderDetailView(generics.RetrieveAPIView):
-    permission_classes = [permissions.IsAuthenticated]
-    serializer_class = OrderSerializer
-    lookup_field = 'order_number'
+class CustomerOrderDetailView(APIView):
+    permission_classes = [permissions.AllowAny]
 
-    def get_queryset(self):
-        qs = Order.objects.prefetch_related('items__product__images').select_related('payment')
-        if self.request.user.is_store_owner:
-            return qs
-        return qs.filter(user=self.request.user)
+    def get(self, request, order_number):
+        order = get_object_or_404(
+            Order.objects.prefetch_related('items__product__images', 'return_requests').select_related('payment'),
+            order_number=order_number,
+        )
+        _authorize_order_access(request, order)
+        return Response(OrderSerializer(order, context={'request': request}).data)
 
 
 class OrderCancelView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
 
     @transaction.atomic
     def post(self, request, order_number):
-        qs = Order.objects.select_for_update()
-        order = get_object_or_404(qs, order_number=order_number)
-        if order.user != request.user and not request.user.is_store_owner:
-            return Response({'detail': 'Not authorized to cancel this order.'}, status=status.HTTP_403_FORBIDDEN)
+        order = get_object_or_404(Order.objects.select_for_update(), order_number=order_number)
+        _authorize_order_access(request, order)
 
         if not order.is_cancellable:
             return Response(
@@ -221,7 +260,7 @@ class OrderCancelView(APIView):
                     new_stock=product.stock_quantity,
                     reference_order=order.order_number,
                     note=f'Stock restored on cancellation of {order.order_number}',
-                    created_by=request.user,
+                    created_by=request.user if request.user.is_authenticated else None,
                 )
             order.inventory_deducted = False
 
@@ -237,20 +276,48 @@ class OrderCancelView(APIView):
 
 
 class OrderInvoiceDownloadView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
 
     def get(self, request, order_number):
-        order = get_object_or_404(
-            Order.objects.prefetch_related('items'),
-            order_number=order_number,
-        )
-        if order.user != request.user and not request.user.is_store_owner:
-            return Response({'detail': 'Not authorized to download this invoice.'}, status=status.HTTP_403_FORBIDDEN)
+        order = get_object_or_404(Order.objects.prefetch_related('items'), order_number=order_number)
+        _authorize_order_access(request, order)
 
         pdf_bytes = build_invoice_pdf(order)
         response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="ElectroNova-Invoice-{order.order_number}.pdf"'
         return response
+
+
+class OrderReturnRequestView(APIView):
+    """Submit a return & refund request for a delivered order."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request, order_number):
+        order = get_object_or_404(Order, order_number=order_number)
+        _authorize_order_access(request, order)
+
+        if order.status != Order.STATUS_DELIVERED:
+            return Response(
+                {'detail': 'Return requests are only eligible for delivered orders.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if order.return_requests.filter(status__in=[ReturnRequest.STATUS_REQUESTED, ReturnRequest.STATUS_APPROVED]).exists():
+            return Response(
+                {'detail': 'An active return request already exists for this order.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        reason = (request.data.get('reason') or '').strip()
+        if not reason:
+            return Response({'detail': 'Please provide a reason for the return request.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        rr = ReturnRequest.objects.create(
+            order=order,
+            user=request.user if request.user.is_authenticated else None,
+            reason=reason,
+        )
+        return Response(ReturnRequestSerializer(rr).data, status=status.HTTP_201_CREATED)
 
 
 class OwnerOrderStatusUpdateView(APIView):
@@ -299,4 +366,11 @@ class OwnerOrderStatusUpdateView(APIView):
             order.estimated_delivery = request.data['estimated_delivery'] or None
 
         order.save()
+        log_admin_action(
+            request.user,
+            'ORDER_STATUS_UPDATED',
+            'Order',
+            order.order_number,
+            {'status': order.status, 'tracking_number': order.tracking_number, 'carrier': order.carrier},
+        )
         return Response(OrderSerializer(order, context={'request': request}).data)

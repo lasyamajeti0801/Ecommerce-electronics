@@ -15,7 +15,7 @@ def generate_order_number():
 
 
 class Order(models.Model):
-    """Customer order with immutable pricing snapshot and tracking state."""
+    """Customer or guest order with immutable pricing snapshot and tracking state."""
 
     STATUS_PENDING_PAYMENT = 'PENDING_PAYMENT'
     STATUS_CONFIRMED = 'CONFIRMED'
@@ -50,7 +50,10 @@ class Order(models.Model):
     ]
 
     order_number = models.CharField(max_length=32, unique=True, default=generate_order_number)
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='orders')
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='orders'
+    )
+    guest_access_token = models.UUIDField(default=uuid.uuid4, editable=False)
 
     # Shipping snapshot
     shipping_full_name = models.CharField(max_length=150)
@@ -101,6 +104,7 @@ class OrderItem(models.Model):
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='items')
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='order_items')
     product_name = models.CharField(max_length=220)
+    variant_name = models.CharField(max_length=120, blank=True)
     product_sku = models.CharField(max_length=64)
     unit_price = models.DecimalField(max_digits=12, decimal_places=2)
     discount_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'))
@@ -110,3 +114,33 @@ class OrderItem(models.Model):
 
     def __str__(self):
         return f'{self.product_name} x {self.quantity} ({self.order.order_number})'
+
+
+class ReturnRequest(models.Model):
+    """Customer return / refund request for a delivered order."""
+
+    STATUS_REQUESTED = 'REQUESTED'
+    STATUS_APPROVED = 'APPROVED'
+    STATUS_REJECTED = 'REJECTED'
+    STATUS_REFUNDED = 'REFUNDED'
+
+    STATUS_CHOICES = [
+        (STATUS_REQUESTED, 'Requested'),
+        (STATUS_APPROVED, 'Approved'),
+        (STATUS_REJECTED, 'Rejected'),
+        (STATUS_REFUNDED, 'Refunded'),
+    ]
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='return_requests')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    reason = models.TextField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_REQUESTED)
+    admin_note = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Return({self.order.order_number} - {self.status})'
