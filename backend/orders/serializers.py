@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from payments.models import Payment
-from .models import Order, OrderItem
+from .models import Order, OrderItem, ReturnRequest
 
 
 class OrderPaymentSummarySerializer(serializers.ModelSerializer):
@@ -31,6 +31,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
             'product',
             'product_slug',
             'product_name',
+            'variant_name',
             'product_sku',
             'unit_price',
             'discount_percent',
@@ -52,9 +53,32 @@ class OrderItemSerializer(serializers.ModelSerializer):
         return request.build_absolute_uri(url) if request else url
 
 
+class ReturnRequestSerializer(serializers.ModelSerializer):
+    order_number = serializers.CharField(source='order.order_number', read_only=True)
+    customer_email = serializers.EmailField(source='order.shipping_email', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model = ReturnRequest
+        fields = [
+            'id',
+            'order',
+            'order_number',
+            'customer_email',
+            'reason',
+            'status',
+            'status_display',
+            'admin_note',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'order', 'status', 'admin_note', 'created_at', 'updated_at']
+
+
 class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     payment = OrderPaymentSummarySerializer(read_only=True)
+    return_requests = ReturnRequestSerializer(many=True, read_only=True)
     is_cancellable = serializers.BooleanField(read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     payment_status_display = serializers.CharField(source='get_payment_status_display', read_only=True)
@@ -64,6 +88,7 @@ class OrderSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'order_number',
+            'guest_access_token',
             'user',
             'shipping_full_name',
             'shipping_phone',
@@ -90,9 +115,16 @@ class OrderSerializer(serializers.ModelSerializer):
             'notes',
             'items',
             'payment',
+            'return_requests',
             'created_at',
             'updated_at',
         ]
+
+
+class CheckoutItemInputSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField()
+    quantity = serializers.IntegerField(min_value=1)
+    variant_id = serializers.IntegerField(required=False, allow_null=True)
 
 
 class CheckoutInputSerializer(serializers.Serializer):
@@ -108,3 +140,4 @@ class CheckoutInputSerializer(serializers.Serializer):
     coupon_code = serializers.CharField(max_length=40, required=False, allow_blank=True, default='')
     notes = serializers.CharField(required=False, allow_blank=True, default='')
     save_address = serializers.BooleanField(required=False, default=False)
+    items = CheckoutItemInputSerializer(many=True, required=False)

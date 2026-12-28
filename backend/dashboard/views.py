@@ -1,20 +1,23 @@
+import csv
+from datetime import timedelta
 from decimal import Decimal
 from django.db.models import Count, F, Q, Sum
-from django.db.models.functions import TruncDate
+from django.db.models.functions import TruncDate, TruncMonth, TruncYear
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from datetime import timedelta
-from rest_framework import generics, filters
+from rest_framework import filters, generics, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import User
 from accounts.permissions import IsStoreOwner
 from accounts.serializers import AddressSerializer, UserSerializer
-from orders.models import Order, OrderItem
-from orders.serializers import OrderSerializer
-from products.models import InventoryTransaction, Product
+from orders.models import Order, OrderItem, ReturnRequest
+from orders.serializers import OrderSerializer, ReturnRequestSerializer
+from products.models import InventoryTransaction, Product, ProductAlert
 from products.serializers import InventoryTransactionSerializer, ProductListSerializer
+from .models import AdminAuditLog, log_admin_action
 
 
 class DashboardOverviewView(APIView):
@@ -29,6 +32,8 @@ class DashboardOverviewView(APIView):
         ).count()
         total_products = Product.objects.count()
         total_customers = User.objects.filter(is_owner=False, is_staff=False, is_superuser=False).count()
+        pending_returns_count = ReturnRequest.objects.filter(status=ReturnRequest.STATUS_REQUESTED).count()
+        active_alerts_count = ProductAlert.objects.filter(is_notified=False).count()
 
         low_stock_qs = (
             Product.objects.filter(is_active=True, stock_quantity__lte=F('low_stock_threshold'))
@@ -39,10 +44,9 @@ class DashboardOverviewView(APIView):
 
         recent_orders_qs = (
             Order.objects.select_related('payment', 'user')
-            .prefetch_related('items__product__images')[:8]
+            .prefetch_related('items__product__images', 'return_requests')[:8]
         )
 
-        # Daily sales over the last 30 days
         since = timezone.now() - timedelta(days=30)
         daily_sales_raw = (
             paid_orders_qs.filter(created_at__gte=since)
@@ -60,7 +64,36 @@ class DashboardOverviewView(APIView):
             for row in daily_sales_raw
         ]
 
-        # Category revenue breakdown
+        monthly_raw = (
+            paid_orders_qs.annotate(month=TruncMonth('created_at'))
+            .values('month')
+            .annotate(revenue=Sum('total_amount'), orders=Count('id'))
+            .order_by('month')
+        )
+        monthly_revenue = [
+            {
+                'label': row['month'].strftime('%b %Y'),
+                'revenue': float(row['revenue'] or 0),
+                'orders': row['orders'],
+            }
+            for row in monthly_raw
+        ]
+
+        yearly_raw = (
+            paid_orders_qs.annotate(year=TruncYear('created_at'))
+            .values('year')
+            .annotate(revenue=Sum('total_amount'), orders=Count('id'))
+            .order_by('year')
+        )
+        yearly_revenue = [
+            {
+                'label': row['year'].strftime('%Y'),
+                'revenue': float(row['revenue'] or 0),
+                'orders': row['orders'],
+            }
+            for row in yearly_raw
+        ]
+
         category_sales_raw = (
             OrderItem.objects.filter(order__payment_status=Order.PAYMENT_PAID)
             .values(category_name=F('product__category__name'))
@@ -93,6 +126,8 @@ class DashboardOverviewView(APIView):
                     'total_customers': total_customers,
                     'low_stock_count': low_stock_qs.count(),
                     'out_of_stock_count': Product.objects.filter(is_active=True, stock_quantity=0).count(),
+                    'pending_returns_count': pending_returns_count,
+                    'active_alerts_count': active_alerts_count,
                 },
                 'low_stock_products': ProductListSerializer(
                     low_stock_qs[:10], many=True, context={'request': request}
@@ -104,6 +139,8 @@ class DashboardOverviewView(APIView):
                     top_products_qs, many=True, context={'request': request}
                 ).data,
                 'sales_chart': sales_chart,
+                'monthly_revenue': monthly_revenue,
+                'yearly_revenue': yearly_revenue,
                 'category_breakdown': category_breakdown,
             }
         )
@@ -116,7 +153,7 @@ class OwnerOrderListView(generics.ListAPIView):
     search_fields = ['order_number', 'shipping_full_name', 'shipping_email', 'shipping_phone']
 
     def get_queryset(self):
-        qs = Order.objects.select_related('payment', 'user').prefetch_related('items__product__images')
+        qs = Order.objects.select_related('payment', 'user').prefetch_related('items__product__images', 'return_requests')
         status_param = self.request.query_params.get('status')
         payment_status_param = self.request.query_params.get('payment_status')
         if status_param:
@@ -124,6 +161,71 @@ class OwnerOrderListView(generics.ListAPIView):
         if payment_status_param:
             qs = qs.filter(payment_status=payment_status_param)
         return qs
+
+
+class OwnerOrderExportCSVView(APIView):
+    permission_classes = [IsStoreOwner]
+
+    def get(self, request):
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="electronova-orders.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            'Order Number', 'Created At', 'Customer Name', 'Email', 'Phone',
+            'City', 'State', 'Subtotal', 'Discount', 'Shipping', 'Total',
+            'Status', 'Payment Status', 'Tracking Number', 'Carrier',
+        ])
+        for o in Order.objects.order_by('-created_at'):
+            writer.writerow([
+                o.order_number,
+                o.created_at.strftime('%Y-%m-%d %H:%M'),
+                o.shipping_full_name,
+                o.shipping_email,
+                o.shipping_phone,
+                o.shipping_city,
+                o.shipping_state,
+                str(o.subtotal),
+                str(o.discount_amount),
+                str(o.shipping_charge),
+                str(o.total_amount),
+                o.status,
+                o.payment_status,
+                o.tracking_number,
+                o.carrier,
+            ])
+        log_admin_action(request.user, 'EXPORT_ORDERS_CSV', 'Order', 'all')
+        return response
+
+
+class OwnerSalesExportCSVView(APIView):
+    permission_classes = [IsStoreOwner]
+
+    def get(self, request):
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="electronova-sales-report.csv"'
+        writer = csv.writer(response)
+        writer.writerow(['SKU', 'Product Name', 'Category', 'Brand', 'Unit Price', 'Discount %', 'Stock', 'Sold Count', 'Paid Revenue'])
+
+        paid_revenue_by_product = dict(
+            OrderItem.objects.filter(order__payment_status=Order.PAYMENT_PAID)
+            .values('product_id')
+            .annotate(rev=Sum('line_total'))
+            .values_list('product_id', 'rev')
+        )
+        for p in Product.objects.select_related('category', 'brand').order_by('-sold_count'):
+            writer.writerow([
+                p.sku,
+                p.name,
+                p.category.name,
+                p.brand.name,
+                str(p.price),
+                str(p.discount_percent),
+                p.stock_quantity,
+                p.sold_count,
+                str(paid_revenue_by_product.get(p.id, Decimal('0.00'))),
+            ])
+        log_admin_action(request.user, 'EXPORT_SALES_CSV', 'Report', 'sales')
+        return response
 
 
 class OwnerCustomerListView(APIView):
@@ -161,7 +263,7 @@ class OwnerCustomerDetailView(APIView):
         orders = (
             Order.objects.filter(user=customer)
             .select_related('payment')
-            .prefetch_related('items__product__images')
+            .prefetch_related('items__product__images', 'return_requests')
         )
         paid_total = orders.filter(payment_status=Order.PAYMENT_PAID).aggregate(
             total=Sum('total_amount')
@@ -194,3 +296,58 @@ class OwnerInventoryTransactionListView(generics.ListAPIView):
     permission_classes = [IsStoreOwner]
     serializer_class = InventoryTransactionSerializer
     queryset = InventoryTransaction.objects.select_related('product', 'created_by')
+
+
+class OwnerReturnRequestListView(generics.ListAPIView):
+    permission_classes = [IsStoreOwner]
+    serializer_class = ReturnRequestSerializer
+    pagination_class = None
+    queryset = ReturnRequest.objects.select_related('order', 'user')
+
+
+class OwnerReturnRequestUpdateView(APIView):
+    permission_classes = [IsStoreOwner]
+
+    def patch(self, request, pk):
+        rr = get_object_or_404(ReturnRequest.objects.select_related('order'), pk=pk)
+        new_status = request.data.get('status')
+        valid = {c[0] for c in ReturnRequest.STATUS_CHOICES}
+        if new_status not in valid:
+            return Response({'detail': 'Invalid return status.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        rr.status = new_status
+        if 'admin_note' in request.data:
+            rr.admin_note = request.data['admin_note']
+        rr.save()
+
+        if new_status == ReturnRequest.STATUS_REFUNDED and rr.order.payment_status == Order.PAYMENT_PAID:
+            rr.order.payment_status = Order.PAYMENT_REFUNDED
+            rr.order.save(update_fields=['payment_status', 'updated_at'])
+
+        log_admin_action(
+            request.user,
+            'RETURN_REQUEST_UPDATED',
+            'ReturnRequest',
+            str(rr.id),
+            {'order_number': rr.order.order_number, 'status': rr.status},
+        )
+        return Response(ReturnRequestSerializer(rr).data)
+
+
+class OwnerAuditLogListView(APIView):
+    permission_classes = [IsStoreOwner]
+
+    def get(self, request):
+        logs = AdminAuditLog.objects.select_related('actor')[:50]
+        return Response([
+            {
+                'id': log.id,
+                'actor_email': log.actor.email if log.actor else 'System',
+                'action': log.action,
+                'target_type': log.target_type,
+                'target_id': log.target_id,
+                'details': log.details,
+                'created_at': log.created_at,
+            }
+            for log in logs
+        ])
