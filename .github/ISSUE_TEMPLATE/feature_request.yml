@@ -1,0 +1,27 @@
+name: Feature Request
+description: Propose a new customer, checkout, or admin BI enhancement for ElectroNova
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Opportunity
+      description: Describe the user need or store operations improvement.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Outline frontend UI, backend API, and database model changes.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      placeholder: |
+        - [ ] Backend endpoint implemented & tested
+        - [ ] Frontend UI responsive & error-handled
+        - [ ] Permissions verified
