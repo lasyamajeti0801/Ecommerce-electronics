@@ -1,12 +1,15 @@
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Heart, ShoppingCart, Star, Sparkles } from 'lucide-react';
+import { Heart, Scale, ShoppingCart, Sparkles, Star } from 'lucide-react';
 import { useCart } from '../context/CartContext';
+import { useCompare } from '../context/CompareContext';
 import { formatINR } from '../utils/format';
 
 export function ProductCard({ product }) {
   const { addToCart, toggleWishlist, isInWishlist } = useCart();
+  const { isInCompare, toggleCompare } = useCompare();
   const wishlisted = isInWishlist(product.id);
+  const compared = isInCompare(product.slug);
   const hasDiscount = Number(product.discount_percent) > 0;
   const outOfStock = product.stock_quantity <= 0;
 
@@ -17,7 +20,6 @@ export function ProductCard({ product }) {
       className="group glass-card overflow-hidden flex flex-col justify-between hover:border-purple-electric/45 transition-colors"
     >
       <div>
-        {/* Image Frame */}
         <div className="relative aspect-square bg-obsidian-950 overflow-hidden">
           <Link to={`/product/${product.slug}`} className="block w-full h-full">
             {product.primary_image ? (
@@ -34,7 +36,6 @@ export function ProductCard({ product }) {
             )}
           </Link>
 
-          {/* Badges */}
           <div className="absolute top-3 left-3 flex flex-col gap-1.5">
             {hasDiscount && (
               <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-electric text-white shadow-purple-soft">
@@ -53,22 +54,35 @@ export function ProductCard({ product }) {
             )}
           </div>
 
-          {/* Wishlist Button */}
-          <button
-            type="button"
-            onClick={() => toggleWishlist(product)}
-            aria-label={wishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
-            className={`absolute top-3 right-3 p-2 rounded-full backdrop-blur-md border transition-all ${
-              wishlisted
-                ? 'bg-purple-electric text-white border-purple-glow'
-                : 'bg-obsidian-900/75 text-silver-300 border-white/10 hover:text-white hover:border-purple-electric/50'
-            }`}
-          >
-            <Heart className={`w-4 h-4 ${wishlisted ? 'fill-current' : ''}`} />
-          </button>
+          <div className="absolute top-3 right-3 flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => toggleWishlist(product)}
+              aria-label={wishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
+              className={`p-2 rounded-full backdrop-blur-md border transition-all ${
+                wishlisted
+                  ? 'bg-purple-electric text-white border-purple-glow'
+                  : 'bg-obsidian-900/75 text-silver-300 border-white/10 hover:text-white hover:border-purple-electric/50'
+              }`}
+            >
+              <Heart className={`w-4 h-4 ${wishlisted ? 'fill-current' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleCompare(product)}
+              aria-label={compared ? 'Remove from compare' : 'Add to compare'}
+              title="Compare specs"
+              className={`p-2 rounded-full backdrop-blur-md border transition-all ${
+                compared
+                  ? 'bg-purple-electric text-white border-purple-glow'
+                  : 'bg-obsidian-900/75 text-silver-300 border-white/10 hover:text-white hover:border-purple-electric/50'
+              }`}
+            >
+              <Scale className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Info */}
         <div className="p-4 space-y-2">
           <div className="flex items-center justify-between text-xs text-silver-400">
             <span className="uppercase tracking-wider font-medium text-purple-glow">{product.brand_name}</span>
@@ -89,7 +103,6 @@ export function ProductCard({ product }) {
         </div>
       </div>
 
-      {/* Price & Add to Cart */}
       <div className="px-4 pb-4 pt-2 flex items-end justify-between gap-2 border-t border-white/5 mt-auto">
         <div>
           <div className="text-lg font-display font-bold text-white">
