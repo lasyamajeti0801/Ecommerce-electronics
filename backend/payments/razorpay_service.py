@@ -1,6 +1,9 @@
+import logging
+from datetime import timedelta
 from decimal import Decimal
 import razorpay
 from django.conf import settings
+from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 
@@ -9,6 +12,8 @@ from coupons.models import Coupon
 from orders.models import Order
 from products.models import InventoryTransaction, Product
 from .models import Payment
+
+logger = logging.getLogger(__name__)
 
 
 class RazorpayNotConfiguredError(Exception):
@@ -75,6 +80,30 @@ def create_razorpay_order_for_order(order: Order) -> dict:
             'contact': order.shipping_phone,
         },
     }
+
+
+def _send_order_confirmation_email(order: Order):
+    try:
+        items_text = '\n'.join(
+            f'- {i.product_name} ({i.quantity}x): INR {i.line_total:,.2f}' for i in order.items.all()
+        )
+        est = order.estimated_delivery.strftime('%d %b %Y') if order.estimated_delivery else '3-5 business days'
+        send_mail(
+            subject=f'ElectroNova Order Confirmed: {order.order_number}',
+            message=(
+                f'Hi {order.shipping_full_name},\n\n'
+                f'Your ElectroNova order {order.order_number} is confirmed!\n'
+                f'Total Paid: INR {order.total_amount:,.2f}\n'
+                f'Estimated Delivery: {est}\n\n'
+                f'Items:\n{items_text}\n\n'
+                f'Thank you for choosing ElectroNova.'
+            ),
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[order.shipping_email],
+            fail_silently=True,
+        )
+    except Exception as exc:
+        logger.warning('Order confirmation email failed for %s: %s', order.order_number, exc)
 
 
 @transaction.atomic
@@ -148,12 +177,16 @@ def finalize_paid_order(
     order.payment_status = Order.PAYMENT_PAID
     if order.status in (Order.STATUS_PENDING_PAYMENT, Order.STATUS_FAILED):
         order.status = Order.STATUS_CONFIRMED
+    if not order.estimated_delivery:
+        order.estimated_delivery = (timezone.now() + timedelta(days=4)).date()
     order.save()
 
-    cart = Cart.objects.filter(user=order.user).first()
-    if cart:
-        cart.items.all().delete()
+    if order.user_id:
+        cart = Cart.objects.filter(user_id=order.user_id).first()
+        if cart:
+            cart.items.all().delete()
 
+    transaction.on_commit(lambda: _send_order_confirmation_email(order))
     return order, False
 
 

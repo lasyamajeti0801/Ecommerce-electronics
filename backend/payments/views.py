@@ -24,10 +24,21 @@ from .razorpay_service import (
 )
 
 
+def _get_authorized_payment(request, razorpay_order_id: str) -> Payment:
+    payment = get_object_or_404(Payment.objects.select_related('order'), razorpay_order_id=razorpay_order_id)
+    if request.user.is_authenticated and (payment.user_id == request.user.id or request.user.is_store_owner):
+        return payment
+    guest_token = (request.data.get('guest_token') or request.query_params.get('token') or '').strip()
+    if guest_token and str(payment.order.guest_access_token) == guest_token:
+        return payment
+    from rest_framework.exceptions import PermissionDenied
+    raise PermissionDenied('Not authorized to access this payment.')
+
+
 class VerifyPaymentView(APIView):
     """Verify Razorpay Checkout payment signature server-side before confirming order."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
 
     def post(self, request):
         razorpay_order_id = request.data.get('razorpay_order_id', '').strip()
@@ -40,7 +51,7 @@ class VerifyPaymentView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        payment = get_object_or_404(Payment, razorpay_order_id=razorpay_order_id, user=request.user)
+        payment = _get_authorized_payment(request, razorpay_order_id)
 
         try:
             client = get_razorpay_client()
@@ -66,11 +77,12 @@ class VerifyPaymentView(APIView):
             )
 
         try:
+            actor = request.user if request.user.is_authenticated else None
             order, already_processed = finalize_paid_order(
                 razorpay_order_id=razorpay_order_id,
                 razorpay_payment_id=razorpay_payment_id,
                 razorpay_signature=razorpay_signature,
-                actor=request.user,
+                actor=actor,
             )
         except InsufficientStockOnVerifyError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
@@ -88,14 +100,14 @@ class VerifyPaymentView(APIView):
 class PaymentFailureView(APIView):
     """Handle Razorpay Checkout failure or modal abandonment."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
 
     def post(self, request):
         razorpay_order_id = (request.data.get('razorpay_order_id') or '').strip()
         if not razorpay_order_id:
             return Response({'detail': 'razorpay_order_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        payment = get_object_or_404(Payment, razorpay_order_id=razorpay_order_id, user=request.user)
+        payment = _get_authorized_payment(request, razorpay_order_id)
         order = mark_payment_failed(
             razorpay_order_id=payment.razorpay_order_id,
             error_code=request.data.get('error_code', ''),
@@ -111,13 +123,18 @@ class PaymentFailureView(APIView):
 
 
 class RetryOrderPaymentView(APIView):
-    """Re-initiate Razorpay Checkout for a pending/failed order owned by the user."""
+    """Re-initiate Razorpay Checkout for a pending/failed order owned by the user or guest token."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
 
     @transaction.atomic
     def post(self, request, order_number):
-        order = get_object_or_404(Order.objects.select_for_update(), order_number=order_number, user=request.user)
+        order = get_object_or_404(Order.objects.select_for_update(), order_number=order_number)
+        guest_token = (request.data.get('guest_token') or request.query_params.get('token') or '').strip()
+        is_owner_user = request.user.is_authenticated and (order.user_id == request.user.id or request.user.is_store_owner)
+        if not is_owner_user and not (guest_token and str(order.guest_access_token) == guest_token):
+            return Response({'detail': 'Not authorized to pay for this order.'}, status=status.HTTP_403_FORBIDDEN)
+
         if order.payment_status == Order.PAYMENT_PAID:
             return Response({'detail': 'This order is already paid.'}, status=status.HTTP_400_BAD_REQUEST)
         if order.status == Order.STATUS_CANCELLED:
