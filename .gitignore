@@ -5,6 +5,7 @@ __pycache__/
 *.sqlite3
 *.log
 backend/logs/
+backend/backups/
 backend/venv/
 backend/.venv/
 backend/media/
