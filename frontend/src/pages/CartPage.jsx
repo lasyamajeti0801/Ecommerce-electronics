@@ -47,11 +47,6 @@ export function CartPage() {
   };
 
   const handleProceedToCheckout = () => {
-    if (!isAuthenticated) {
-      showToast('Sign in to complete your checkout.', 'info');
-      navigate('/login', { state: { from: { pathname: '/checkout' } } });
-      return;
-    }
     navigate('/checkout', { state: { couponCode: appliedCoupon?.code || '' } });
   };
 

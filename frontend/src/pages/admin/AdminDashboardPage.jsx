@@ -7,9 +7,13 @@ import {
   Download,
   Edit3,
   Eye,
+  FileSpreadsheet,
+  History,
   Package,
   Plus,
+  RotateCcw,
   ShoppingBag,
+  Tag,
   Trash2,
   Upload,
   Users,
@@ -22,15 +26,19 @@ import { STATUS_BADGE_MAP, extractApiError, formatDateTime, formatINR } from '..
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: BarChart3 },
-  { id: 'products', label: 'Products & Catalog', icon: Package },
+  { id: 'products', label: 'Products', icon: Package },
   { id: 'orders', label: 'Orders', icon: ShoppingBag },
   { id: 'inventory', label: 'Inventory', icon: Boxes },
+  { id: 'coupons', label: 'Coupons', icon: Tag },
+  { id: 'returns', label: 'Returns', icon: RotateCcw },
   { id: 'customers', label: 'Customers', icon: Users },
+  { id: 'audit', label: 'Audit Log', icon: History },
 ];
 
 export function AdminDashboardPage() {
   const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState('overview');
+  const [chartScale, setChartScale] = useState('daily'); // 'daily' | 'monthly' | 'yearly'
   const [loading, setLoading] = useState(true);
 
   const [overview, setOverview] = useState(null);
@@ -41,8 +49,10 @@ export function AdminDashboardPage() {
   const [inventory, setInventory] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [customers, setCustomers] = useState([]);
+  const [coupons, setCoupons] = useState([]);
+  const [returns, setReturns] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
 
-  // Modals
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [productFiles, setProductFiles] = useState([]);
@@ -57,6 +67,8 @@ export function AdminDashboardPage() {
     discount_percent: '0',
     stock_quantity: '10',
     low_stock_threshold: '5',
+    warranty_months: '12',
+    warranty_details: '1 Year Official Manufacturer Warranty',
     is_featured: false,
     is_trending: false,
     is_bestseller: false,
@@ -70,10 +82,19 @@ export function AdminDashboardPage() {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newBrandName, setNewBrandName] = useState('');
 
+  const [couponForm, setCouponForm] = useState({
+    code: '',
+    description: '',
+    discount_type: 'PERCENT',
+    discount_value: '10',
+    min_order_amount: '1000',
+    usage_limit: '100',
+  });
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [ovRes, prodRes, catRes, brandRes, ordRes, invRes, txRes, custRes] = await Promise.all([
+      const [ovRes, prodRes, catRes, brandRes, ordRes, invRes, txRes, custRes, coupRes, retRes, audRes] = await Promise.all([
         api.get('/dashboard/overview/'),
         api.get('/products/?include_inactive=true&page_size=100'),
         api.get('/categories/?all=true'),
@@ -82,6 +103,9 @@ export function AdminDashboardPage() {
         api.get('/dashboard/inventory/'),
         api.get('/dashboard/inventory/transactions/'),
         api.get('/dashboard/customers/'),
+        api.get('/coupons/manage/'),
+        api.get('/dashboard/returns/'),
+        api.get('/dashboard/audit-logs/'),
       ]);
       setOverview(ovRes.data);
       setProducts(prodRes.data.results || prodRes.data || []);
@@ -91,6 +115,9 @@ export function AdminDashboardPage() {
       setInventory(invRes.data || []);
       setTransactions(txRes.data.results || txRes.data || []);
       setCustomers(custRes.data || []);
+      setCoupons(coupRes.data || []);
+      setReturns(retRes.data || []);
+      setAuditLogs(audRes.data || []);
     } catch (err) {
       showToast(extractApiError(err, 'Failed to load owner dashboard.'), 'error');
     } finally {
@@ -101,6 +128,23 @@ export function AdminDashboardPage() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  const downloadBlob = async (url, filename) => {
+    try {
+      const res = await api.get(url, { responseType: 'blob' });
+      const blobUrl = window.URL.createObjectURL(new Blob([res.data]));
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(blobUrl);
+      showToast(`Exported ${filename}`);
+    } catch {
+      showToast(`Failed to export ${filename}`, 'error');
+    }
+  };
 
   const openCreateProduct = () => {
     setEditingProduct(null);
@@ -116,6 +160,8 @@ export function AdminDashboardPage() {
       discount_percent: '0',
       stock_quantity: '10',
       low_stock_threshold: '5',
+      warranty_months: '12',
+      warranty_details: '1 Year Official Manufacturer Warranty',
       is_featured: false,
       is_trending: false,
       is_bestseller: false,
@@ -142,6 +188,8 @@ export function AdminDashboardPage() {
         discount_percent: full.discount_percent,
         stock_quantity: String(full.stock_quantity),
         low_stock_threshold: String(full.low_stock_threshold),
+        warranty_months: String(full.warranty_months || 12),
+        warranty_details: full.warranty_details || '',
         is_featured: full.is_featured,
         is_trending: full.is_trending,
         is_bestseller: full.is_bestseller,
@@ -175,6 +223,8 @@ export function AdminDashboardPage() {
       discount_percent: productForm.discount_percent || '0',
       stock_quantity: Number(productForm.stock_quantity),
       low_stock_threshold: Number(productForm.low_stock_threshold),
+      warranty_months: Number(productForm.warranty_months || 12),
+      warranty_details: productForm.warranty_details,
       is_featured: productForm.is_featured,
       is_trending: productForm.is_trending,
       is_bestseller: productForm.is_bestseller,
@@ -259,6 +309,58 @@ export function AdminDashboardPage() {
     }
   };
 
+  const handleCreateCoupon = async (e) => {
+    e.preventDefault();
+    try {
+      const now = new Date();
+      const nextYear = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
+      await api.post('/coupons/manage/', {
+        ...couponForm,
+        valid_from: now.toISOString(),
+        valid_until: nextYear.toISOString(),
+        is_active: true,
+      });
+      setCouponForm({ code: '', description: '', discount_type: 'PERCENT', discount_value: '10', min_order_amount: '1000', usage_limit: '100' });
+      showToast('Coupon created.');
+      loadAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Could not create coupon.'), 'error');
+    }
+  };
+
+  const handleToggleCoupon = async (coupon) => {
+    try {
+      await api.patch(`/coupons/manage/${coupon.id}/`, { is_active: !coupon.is_active });
+      showToast(`Coupon ${coupon.code} ${!coupon.is_active ? 'activated' : 'paused'}.`);
+      loadAll();
+    } catch {
+      showToast('Failed to update coupon.', 'error');
+    }
+  };
+
+  const handleDeleteCoupon = async (id) => {
+    try {
+      await api.delete(`/coupons/manage/${id}/`);
+      showToast('Coupon deleted.', 'info');
+      loadAll();
+    } catch {
+      showToast('Failed to delete coupon.', 'error');
+    }
+  };
+
+  const handleUpdateReturn = async (rr, nextStatus) => {
+    try {
+      await api.patch(`/dashboard/returns/${rr.id}/`, {
+        status: nextStatus,
+        admin_note: `Processed by owner (${nextStatus})`,
+      });
+      showToast(`Return #${rr.id} marked ${nextStatus}.`);
+      loadAll();
+    } catch {
+      showToast('Failed to update return request.', 'error');
+    }
+  };
+
   const openOrderModal = (ord) => {
     setSelectedOrder(ord);
     setOrderStatusForm({
@@ -280,22 +382,6 @@ export function AdminDashboardPage() {
     }
   };
 
-  const handleDownloadInvoice = async (orderNumber) => {
-    try {
-      const res = await api.get(`/orders/${orderNumber}/invoice/`, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `ElectroNova-Invoice-${orderNumber}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-    } catch {
-      showToast('Failed to download invoice.', 'error');
-    }
-  };
-
   const handleViewCustomer = async (id) => {
     try {
       const res = await api.get(`/dashboard/customers/${id}/`);
@@ -308,36 +394,58 @@ export function AdminDashboardPage() {
   if (loading && !overview) return <LoadingSpinner label="Loading Owner Control Center..." />;
 
   const stats = overview?.stats || {};
-  const salesChart = overview?.sales_chart || [];
-  const maxRevenue = Math.max(1, ...salesChart.map((d) => d.revenue));
+  const chartData =
+    chartScale === 'monthly'
+      ? (overview?.monthly_revenue || []).map((x) => ({ date: x.label, revenue: x.revenue, orders: x.orders }))
+      : chartScale === 'yearly'
+      ? (overview?.yearly_revenue || []).map((x) => ({ date: x.label, revenue: x.revenue, orders: x.orders }))
+      : overview?.sales_chart || [];
+  const maxRevenue = Math.max(1, ...chartData.map((d) => d.revenue));
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      {/* Header & Tabs */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/10 pb-6">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-6">
         <div>
           <span className="text-xs font-semibold uppercase tracking-widest text-purple-glow">Owner Console</span>
           <h1 className="font-display text-3xl font-bold text-white">ElectroNova Operations</h1>
         </div>
         <div className="flex flex-wrap gap-2">
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
-                  activeTab === tab.id
-                    ? 'bg-purple-electric text-white shadow-purple-soft'
-                    : 'bg-obsidian-900 text-silver-300 border border-white/10 hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4" /> {tab.label}
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            onClick={() => downloadBlob('/dashboard/orders/export-csv/', 'electronova-orders.csv')}
+            className="btn-secondary py-2 px-3 text-xs"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" /> Export Orders CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadBlob('/dashboard/sales/export-csv/', 'electronova-sales-report.csv')}
+            className="btn-secondary py-2 px-3 text-xs"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-purple-glow" /> Export Sales CSV
+          </button>
         </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2">
+        {TABS.map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors ${
+                activeTab === tab.id
+                  ? 'bg-purple-electric text-white shadow-purple-soft'
+                  : 'bg-obsidian-900 text-silver-300 border border-white/10 hover:text-white'
+              }`}
+            >
+              <Icon className="w-4 h-4" /> {tab.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* OVERVIEW TAB */}
@@ -366,14 +474,28 @@ export function AdminDashboardPage() {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Revenue Chart */}
             <div className="lg:col-span-2 glass-card p-6 space-y-4">
-              <h2 className="font-display text-lg font-semibold text-white">Revenue Analytics (30 Days)</h2>
-              {salesChart.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-semibold text-white">Revenue Analytics</h2>
+                <div className="inline-flex rounded-lg bg-obsidian-950 border border-white/10 p-0.5 text-xs">
+                  {['daily', 'monthly', 'yearly'].map((sc) => (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() => setChartScale(sc)}
+                      className={`px-2.5 py-1 rounded-md capitalize ${chartScale === sc ? 'bg-purple-electric text-white' : 'text-silver-400 hover:text-white'}`}
+                    >
+                      {sc}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {chartData.length === 0 ? (
                 <p className="text-sm text-silver-400 py-10 text-center">No paid sales data recorded yet.</p>
               ) : (
                 <div className="flex items-end gap-3 h-52 pt-4">
-                  {salesChart.map((pt) => {
+                  {chartData.map((pt) => {
                     const heightPct = Math.max(8, Math.round((pt.revenue / maxRevenue) * 100));
                     return (
                       <div key={pt.date} className="flex-1 flex flex-col items-center gap-2 h-full justify-end group">
@@ -382,7 +504,7 @@ export function AdminDashboardPage() {
                         </div>
                         <div
                           style={{ height: `${heightPct}%` }}
-                          className="w-full max-w-[44px] rounded-t-lg bg-gradient-to-t from-purple-deep to-purple-electric group-hover:from-purple-electric group-hover:to-purple-glow transition-all"
+                          className="w-full max-w-[48px] rounded-t-lg bg-gradient-to-t from-purple-deep to-purple-electric group-hover:from-purple-electric group-hover:to-purple-glow transition-all"
                           title={`${pt.date}: ${formatINR(pt.revenue)} (${pt.orders} orders)`}
                         />
                         <div className="text-[11px] text-silver-400">{pt.date}</div>
@@ -393,7 +515,6 @@ export function AdminDashboardPage() {
               )}
             </div>
 
-            {/* Category Breakdown */}
             <div className="glass-card p-6 space-y-4">
               <h2 className="font-display text-lg font-semibold text-white">Sales by Category</h2>
               <div className="space-y-3">
@@ -407,10 +528,7 @@ export function AdminDashboardPage() {
                       <div
                         className="h-full bg-purple-electric rounded-full"
                         style={{
-                          width: `${Math.min(
-                            100,
-                            Math.round((cat.revenue / Math.max(1, Number(stats.total_revenue))) * 100)
-                          )}%`,
+                          width: `${Math.min(100, Math.round((cat.revenue / Math.max(1, Number(stats.total_revenue))) * 100))}%`,
                         }}
                       />
                     </div>
@@ -420,7 +538,6 @@ export function AdminDashboardPage() {
             </div>
           </div>
 
-          {/* Low Stock Alerts & Recent Orders */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="glass-card p-6 space-y-4">
               <h2 className="font-display text-lg font-semibold text-white flex items-center gap-2">
@@ -433,11 +550,7 @@ export function AdminDashboardPage() {
                       <p className="font-medium text-white truncate">{p.name}</p>
                       <p className="text-xs text-rose-300">Remaining: {p.stock_quantity} (threshold {p.low_stock_threshold})</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleAdjustStock(p, 10)}
-                      className="btn-secondary text-xs py-1.5 px-3 shrink-0"
-                    >
+                    <button type="button" onClick={() => handleAdjustStock(p, 10)} className="btn-secondary text-xs py-1.5 px-3 shrink-0">
                       +10 Stock
                     </button>
                   </div>
@@ -478,29 +591,14 @@ export function AdminDashboardPage() {
             </button>
           </div>
 
-          {/* Quick Category & Brand Managers */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <form onSubmit={handleCreateCategory} className="glass-panel p-4 flex gap-2 items-center">
-              <input
-                value={newCategoryName}
-                onChange={(e) => setNewCategoryName(e.target.value)}
-                placeholder="New Category Name"
-                className="input-field"
-              />
-              <button type="submit" className="btn-secondary shrink-0 text-xs">
-                Add Category
-              </button>
+              <input value={newCategoryName} onChange={(e) => setNewCategoryName(e.target.value)} placeholder="New Category Name" className="input-field" />
+              <button type="submit" className="btn-secondary shrink-0 text-xs">Add Category</button>
             </form>
             <form onSubmit={handleCreateBrand} className="glass-panel p-4 flex gap-2 items-center">
-              <input
-                value={newBrandName}
-                onChange={(e) => setNewBrandName(e.target.value)}
-                placeholder="New Brand Name"
-                className="input-field"
-              />
-              <button type="submit" className="btn-secondary shrink-0 text-xs">
-                Add Brand
-              </button>
+              <input value={newBrandName} onChange={(e) => setNewBrandName(e.target.value)} placeholder="New Brand Name" className="input-field" />
+              <button type="submit" className="btn-secondary shrink-0 text-xs">Add Brand</button>
             </form>
           </div>
 
@@ -520,23 +618,17 @@ export function AdminDashboardPage() {
                   <tr key={prod.id} className="hover:bg-white/[0.02]">
                     <td className="p-4">
                       <div className="flex items-center gap-3">
-                        {prod.primary_image && (
-                          <img src={prod.primary_image} alt={prod.name} className="w-10 h-10 rounded-lg object-cover bg-obsidian-950" />
-                        )}
+                        {prod.primary_image && <img src={prod.primary_image} alt={prod.name} className="w-10 h-10 rounded-lg object-cover bg-obsidian-950" />}
                         <div>
                           <div className="font-medium text-white">{prod.name}</div>
                           <div className="text-xs font-mono text-silver-500">{prod.sku}</div>
                         </div>
                       </div>
                     </td>
-                    <td className="p-4 text-silver-300 text-xs">
-                      {prod.category_name} • {prod.brand_name}
-                    </td>
+                    <td className="p-4 text-silver-300 text-xs">{prod.category_name} • {prod.brand_name}</td>
                     <td className="p-4 font-mono text-white">
                       {formatINR(prod.discounted_price)}
-                      {Number(prod.discount_percent) > 0 && (
-                        <span className="ml-2 text-xs text-purple-glow">-{Math.round(Number(prod.discount_percent))}%</span>
-                      )}
+                      {Number(prod.discount_percent) > 0 && <span className="ml-2 text-xs text-purple-glow">-{Math.round(Number(prod.discount_percent))}%</span>}
                     </td>
                     <td className="p-4 font-mono">
                       <span className={prod.stock_quantity <= prod.low_stock_threshold ? 'text-rose-400 font-semibold' : 'text-emerald-300'}>
@@ -544,16 +636,8 @@ export function AdminDashboardPage() {
                       </span>
                     </td>
                     <td className="p-4 text-right space-x-2">
-                      <button type="button" onClick={() => openEditProduct(prod)} className="btn-secondary py-1.5 px-2.5 text-xs">
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteProduct(prod.slug)}
-                        className="btn-secondary py-1.5 px-2.5 text-xs text-rose-400 hover:border-rose-500/40"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <button type="button" onClick={() => openEditProduct(prod)} className="btn-secondary py-1.5 px-2.5 text-xs"><Edit3 className="w-3.5 h-3.5" /></button>
+                      <button type="button" onClick={() => handleDeleteProduct(prod.slug)} className="btn-secondary py-1.5 px-2.5 text-xs text-rose-400 hover:border-rose-500/40"><Trash2 className="w-3.5 h-3.5" /></button>
                     </td>
                   </tr>
                 ))}
@@ -590,20 +674,14 @@ export function AdminDashboardPage() {
                   </td>
                   <td className="p-4 font-mono text-white">{formatINR(ord.total_amount)}</td>
                   <td className="p-4">
-                    <span className={`px-2.5 py-0.5 rounded-full text-xs border ${STATUS_BADGE_MAP[ord.status] || ''}`}>
-                      {ord.status_display}
-                    </span>
+                    <span className={`px-2.5 py-0.5 rounded-full text-xs border ${STATUS_BADGE_MAP[ord.status] || ''}`}>{ord.status_display}</span>
                   </td>
                   <td className="p-4">
-                    <span className={`px-2.5 py-0.5 rounded-full text-xs border ${STATUS_BADGE_MAP[ord.payment_status] || ''}`}>
-                      {ord.payment_status_display}
-                    </span>
+                    <span className={`px-2.5 py-0.5 rounded-full text-xs border ${STATUS_BADGE_MAP[ord.payment_status] || ''}`}>{ord.payment_status_display}</span>
                   </td>
                   <td className="p-4 text-right space-x-2">
-                    <button type="button" onClick={() => openOrderModal(ord)} className="btn-secondary py-1.5 px-3 text-xs">
-                      Manage
-                    </button>
-                    <button type="button" onClick={() => handleDownloadInvoice(ord.order_number)} className="btn-secondary py-1.5 px-2.5 text-xs">
+                    <button type="button" onClick={() => openOrderModal(ord)} className="btn-secondary py-1.5 px-3 text-xs">Manage</button>
+                    <button type="button" onClick={() => downloadBlob(`/orders/${ord.order_number}/invoice/`, `ElectroNova-Invoice-${ord.order_number}.pdf`)} className="btn-secondary py-1.5 px-2.5 text-xs">
                       <Download className="w-3.5 h-3.5" />
                     </button>
                   </td>
@@ -635,26 +713,13 @@ export function AdminDashboardPage() {
                       <div className="text-xs font-mono text-silver-500">{item.sku}</div>
                     </td>
                     <td className="p-4 font-mono">
-                      <span className={item.stock_quantity <= item.low_stock_threshold ? 'text-rose-400 font-bold' : 'text-emerald-300'}>
-                        {item.stock_quantity}
-                      </span>
+                      <span className={item.stock_quantity <= item.low_stock_threshold ? 'text-rose-400 font-bold' : 'text-emerald-300'}>{item.stock_quantity}</span>
                     </td>
                     <td className="p-4 font-mono text-silver-300">{item.sold_count}</td>
                     <td className="p-4 text-right space-x-2">
-                      <button type="button" onClick={() => handleAdjustStock(item, 5)} className="btn-secondary py-1 px-2.5 text-xs">
-                        +5
-                      </button>
-                      <button type="button" onClick={() => handleAdjustStock(item, 20)} className="btn-secondary py-1 px-2.5 text-xs">
-                        +20
-                      </button>
-                      <button
-                        type="button"
-                        disabled={item.stock_quantity <= 0}
-                        onClick={() => handleAdjustStock(item, -1)}
-                        className="btn-secondary py-1 px-2.5 text-xs"
-                      >
-                        -1
-                      </button>
+                      <button type="button" onClick={() => handleAdjustStock(item, 5)} className="btn-secondary py-1 px-2.5 text-xs">+5</button>
+                      <button type="button" onClick={() => handleAdjustStock(item, 20)} className="btn-secondary py-1 px-2.5 text-xs">+20</button>
+                      <button type="button" disabled={item.stock_quantity <= 0} onClick={() => handleAdjustStock(item, -1)} className="btn-secondary py-1 px-2.5 text-xs">-1</button>
                     </td>
                   </tr>
                 ))}
@@ -682,6 +747,98 @@ export function AdminDashboardPage() {
         </div>
       )}
 
+      {/* COUPONS TAB */}
+      {activeTab === 'coupons' && (
+        <div className="space-y-6">
+          <form onSubmit={handleCreateCoupon} className="glass-card p-6 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-end">
+            <div>
+              <label className="block text-xs text-silver-400 mb-1">Code</label>
+              <input required value={couponForm.code} onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value.toUpperCase() })} placeholder="MEGA15" className="input-field font-mono uppercase" />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs text-silver-400 mb-1">Description</label>
+              <input required value={couponForm.description} onChange={(e) => setCouponForm({ ...couponForm, description: e.target.value })} placeholder="15% off audio gear" className="input-field" />
+            </div>
+            <div>
+              <label className="block text-xs text-silver-400 mb-1">Type</label>
+              <select value={couponForm.discount_type} onChange={(e) => setCouponForm({ ...couponForm, discount_type: e.target.value })} className="input-field">
+                <option value="PERCENT">Percent (%)</option>
+                <option value="FIXED">Fixed (₹)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-silver-400 mb-1">Value</label>
+              <input required type="number" step="0.01" value={couponForm.discount_value} onChange={(e) => setCouponForm({ ...couponForm, discount_value: e.target.value })} className="input-field" />
+            </div>
+            <button type="submit" className="btn-primary">Create Coupon</button>
+          </form>
+
+          <div className="glass-card overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="border-b border-white/10 text-xs uppercase text-silver-400">
+                <tr>
+                  <th className="p-4">Code</th>
+                  <th className="p-4">Description</th>
+                  <th className="p-4">Value</th>
+                  <th className="p-4">Usage</th>
+                  <th className="p-4">Status</th>
+                  <th className="p-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {coupons.map((c) => (
+                  <tr key={c.id}>
+                    <td className="p-4 font-mono font-bold text-purple-glow">{c.code}</td>
+                    <td className="p-4 text-silver-300 text-xs">{c.description}</td>
+                    <td className="p-4 font-mono text-white">{c.discount_type === 'PERCENT' ? `${c.discount_value}%` : formatINR(c.discount_value)}</td>
+                    <td className="p-4 font-mono text-silver-300">{c.used_count} / {c.usage_limit}</td>
+                    <td className="p-4 text-xs">{c.is_active ? <span className="text-emerald-300">Active</span> : <span className="text-silver-500">Paused</span>}</td>
+                    <td className="p-4 text-right space-x-2">
+                      <button type="button" onClick={() => handleToggleCoupon(c)} className="btn-secondary py-1 px-2.5 text-xs">
+                        {c.is_active ? 'Pause' : 'Activate'}
+                      </button>
+                      <button type="button" onClick={() => handleDeleteCoupon(c.id)} className="btn-secondary py-1 px-2.5 text-xs text-rose-400">
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* RETURNS TAB */}
+      {activeTab === 'returns' && (
+        <div className="glass-card p-6 space-y-4">
+          <h2 className="font-display text-xl font-bold text-white">Return & Refund Requests ({returns.length})</h2>
+          {returns.length === 0 ? (
+            <p className="text-sm text-silver-400">No return requests submitted yet.</p>
+          ) : (
+            <div className="space-y-3">
+              {returns.map((rr) => (
+                <div key={rr.id} className="p-4 rounded-xl bg-obsidian-950/70 border border-white/10 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-sm">
+                      <span className="font-mono font-semibold text-white">{rr.order_number}</span>
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-purple-electric/15 text-purple-glow border border-purple-electric/35">{rr.status_display}</span>
+                    </div>
+                    <p className="text-xs text-silver-300">{rr.reason}</p>
+                    <p className="text-[11px] text-silver-500">{rr.customer_email} • {formatDateTime(rr.created_at)}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => handleUpdateReturn(rr, 'APPROVED')} className="btn-secondary py-1.5 px-3 text-xs">Approve</button>
+                    <button type="button" onClick={() => handleUpdateReturn(rr, 'REFUNDED')} className="btn-primary py-1.5 px-3 text-xs">Mark Refunded</button>
+                    <button type="button" onClick={() => handleUpdateReturn(rr, 'REJECTED')} className="btn-secondary py-1.5 px-3 text-xs text-rose-400">Reject</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* CUSTOMERS TAB */}
       {activeTab === 'customers' && (
         <div className="glass-card overflow-x-auto">
@@ -698,9 +855,7 @@ export function AdminDashboardPage() {
             <tbody className="divide-y divide-white/5">
               {customers.map((c) => (
                 <tr key={c.id} className="hover:bg-white/[0.02]">
-                  <td className="p-4 font-medium text-white">
-                    {`${c.first_name} ${c.last_name}`.trim() || c.username}
-                  </td>
+                  <td className="p-4 font-medium text-white">{`${c.first_name} ${c.last_name}`.trim() || c.username}</td>
                   <td className="p-4 text-silver-300">{c.email}</td>
                   <td className="p-4 font-mono text-silver-200">{c.order_count}</td>
                   <td className="p-4 font-mono text-emerald-300">{formatINR(c.total_spent)}</td>
@@ -716,6 +871,29 @@ export function AdminDashboardPage() {
         </div>
       )}
 
+      {/* AUDIT LOG TAB */}
+      {activeTab === 'audit' && (
+        <div className="glass-card p-6 space-y-4">
+          <h2 className="font-display text-xl font-bold text-white">Owner Audit Log</h2>
+          {auditLogs.length === 0 ? (
+            <p className="text-sm text-silver-400">No owner actions logged yet.</p>
+          ) : (
+            <div className="space-y-2 max-h-[500px] overflow-y-auto">
+              {auditLogs.map((log) => (
+                <div key={log.id} className="p-3 rounded-xl bg-obsidian-950/70 border border-white/10 flex flex-wrap justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-mono text-purple-glow font-semibold mr-2">{log.action}</span>
+                    <span className="text-white">{log.target_type} ({log.target_id})</span>
+                    <span className="text-silver-400 ml-2">by {log.actor_email}</span>
+                  </div>
+                  <span className="text-silver-500 font-mono">{formatDateTime(log.created_at)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* PRODUCT CREATE / EDIT MODAL */}
       {productModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
@@ -724,9 +902,7 @@ export function AdminDashboardPage() {
               <h3 className="font-display text-xl font-bold text-white">
                 {editingProduct ? `Edit: ${editingProduct.name}` : 'Add New Product'}
               </h3>
-              <button type="button" onClick={() => setProductModalOpen(false)} className="text-silver-400 hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
+              <button type="button" onClick={() => setProductModalOpen(false)} className="text-silver-400 hover:text-white"><X className="w-5 h-5" /></button>
             </div>
 
             <form onSubmit={handleSaveProduct} className="space-y-4">
@@ -764,8 +940,8 @@ export function AdminDashboardPage() {
                   <input required type="number" min="0" value={productForm.stock_quantity} onChange={(e) => setProductForm({ ...productForm, stock_quantity: e.target.value })} className="input-field" />
                 </div>
                 <div>
-                  <label className="block text-xs text-silver-400 mb-1">Low Stock Threshold</label>
-                  <input required type="number" min="0" value={productForm.low_stock_threshold} onChange={(e) => setProductForm({ ...productForm, low_stock_threshold: e.target.value })} className="input-field" />
+                  <label className="block text-xs text-silver-400 mb-1">Warranty (Months)</label>
+                  <input required type="number" min="0" value={productForm.warranty_months} onChange={(e) => setProductForm({ ...productForm, warranty_months: e.target.value })} className="input-field" />
                 </div>
               </div>
 
@@ -788,41 +964,21 @@ export function AdminDashboardPage() {
                 <label className="block text-xs text-silver-400 mb-1 flex items-center gap-1.5">
                   <Upload className="w-3.5 h-3.5 text-purple-glow" /> Upload Product Images (PNG, JPG, WEBP)
                 </label>
-                <input
-                  type="file"
-                  multiple
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(e) => setProductFiles(Array.from(e.target.files || []))}
-                  className="input-field text-xs"
-                />
+                <input type="file" multiple accept="image/png,image/jpeg,image/webp" onChange={(e) => setProductFiles(Array.from(e.target.files || []))} className="input-field text-xs" />
               </div>
 
               <div className="flex flex-wrap gap-4 text-xs text-silver-200">
-                {[
-                  ['is_featured', 'Featured'],
-                  ['is_trending', 'Trending'],
-                  ['is_bestseller', 'Bestseller'],
-                  ['is_active', 'Active'],
-                ].map(([field, label]) => (
+                {[['is_featured', 'Featured'], ['is_trending', 'Trending'], ['is_bestseller', 'Bestseller'], ['is_active', 'Active']].map(([field, label]) => (
                   <label key={field} className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={productForm[field]}
-                      onChange={(e) => setProductForm({ ...productForm, [field]: e.target.checked })}
-                      className="rounded bg-obsidian-800 border-white/20 text-purple-electric"
-                    />
+                    <input type="checkbox" checked={productForm[field]} onChange={(e) => setProductForm({ ...productForm, [field]: e.target.checked })} className="rounded bg-obsidian-800 border-white/20 text-purple-electric" />
                     {label}
                   </label>
                 ))}
               </div>
 
               <div className="flex justify-end gap-3 pt-2">
-                <button type="button" onClick={() => setProductModalOpen(false)} className="btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary">
-                  Save Product
-                </button>
+                <button type="button" onClick={() => setProductModalOpen(false)} className="btn-secondary">Cancel</button>
+                <button type="submit" className="btn-primary">Save Product</button>
               </div>
             </form>
           </div>
@@ -835,25 +991,17 @@ export function AdminDashboardPage() {
           <div className="glass-card w-full max-w-lg p-6 space-y-5">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-bold text-white font-mono">Manage {selectedOrder.order_number}</h3>
-              <button type="button" onClick={() => setSelectedOrder(null)} className="text-silver-400 hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
+              <button type="button" onClick={() => setSelectedOrder(null)} className="text-silver-400 hover:text-white"><X className="w-5 h-5" /></button>
             </div>
-
             <div className="text-xs text-silver-300 space-y-1 bg-obsidian-950/70 p-3.5 rounded-xl border border-white/10">
               <p className="font-semibold text-white">{selectedOrder.shipping_full_name} ({selectedOrder.shipping_phone})</p>
               <p>{selectedOrder.shipping_address_line1}, {selectedOrder.shipping_city}, {selectedOrder.shipping_state} - {selectedOrder.shipping_postal_code}</p>
               <p className="text-purple-glow font-mono">Total: {formatINR(selectedOrder.total_amount)} • Payment: {selectedOrder.payment_status_display}</p>
             </div>
-
             <form onSubmit={handleUpdateOrderStatus} className="space-y-4">
               <div>
                 <label className="block text-xs text-silver-400 mb-1">Order Status</label>
-                <select
-                  value={orderStatusForm.status}
-                  onChange={(e) => setOrderStatusForm({ ...orderStatusForm, status: e.target.value })}
-                  className="input-field"
-                >
+                <select value={orderStatusForm.status} onChange={(e) => setOrderStatusForm({ ...orderStatusForm, status: e.target.value })} className="input-field">
                   {['PENDING_PAYMENT', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'].map((st) => (
                     <option key={st} value={st}>{st.replaceAll('_', ' ')}</option>
                   ))}
@@ -861,21 +1009,11 @@ export function AdminDashboardPage() {
               </div>
               <div>
                 <label className="block text-xs text-silver-400 mb-1">Courier / Carrier</label>
-                <input
-                  value={orderStatusForm.carrier}
-                  onChange={(e) => setOrderStatusForm({ ...orderStatusForm, carrier: e.target.value })}
-                  placeholder="BlueDart Express, Delhivery..."
-                  className="input-field"
-                />
+                <input value={orderStatusForm.carrier} onChange={(e) => setOrderStatusForm({ ...orderStatusForm, carrier: e.target.value })} placeholder="BlueDart Express, Delhivery..." className="input-field" />
               </div>
               <div>
                 <label className="block text-xs text-silver-400 mb-1">Tracking Number</label>
-                <input
-                  value={orderStatusForm.tracking_number}
-                  onChange={(e) => setOrderStatusForm({ ...orderStatusForm, tracking_number: e.target.value })}
-                  placeholder="AWB / Tracking ID"
-                  className="input-field font-mono"
-                />
+                <input value={orderStatusForm.tracking_number} onChange={(e) => setOrderStatusForm({ ...orderStatusForm, tracking_number: e.target.value })} placeholder="AWB / Tracking ID" className="input-field font-mono" />
               </div>
               <div className="flex justify-end gap-3">
                 <button type="button" onClick={() => setSelectedOrder(null)} className="btn-secondary">Close</button>
@@ -894,9 +1032,7 @@ export function AdminDashboardPage() {
               <h3 className="font-display text-xl font-bold text-white">
                 {selectedCustomer.customer.first_name} {selectedCustomer.customer.last_name} ({selectedCustomer.customer.email})
               </h3>
-              <button type="button" onClick={() => setSelectedCustomer(null)} className="text-silver-400 hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
+              <button type="button" onClick={() => setSelectedCustomer(null)} className="text-silver-400 hover:text-white"><X className="w-5 h-5" /></button>
             </div>
             <div className="text-xs text-silver-300 flex gap-6">
               <span>Orders: <strong className="text-white">{selectedCustomer.order_count}</strong></span>
@@ -913,9 +1049,7 @@ export function AdminDashboardPage() {
                       <span className="font-mono text-white font-semibold">{ord.order_number}</span>
                       <span className="ml-2 text-silver-400">{formatDateTime(ord.created_at)}</span>
                     </div>
-                    <div className="font-mono text-white">
-                      {formatINR(ord.total_amount)} • {ord.status_display}
-                    </div>
+                    <div className="font-mono text-white">{formatINR(ord.total_amount)} • {ord.status_display}</div>
                   </div>
                 ))
               )}

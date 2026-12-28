@@ -2,16 +2,20 @@ import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AuthProvider } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
+import { CompareProvider } from './context/CompareContext';
 import { ToastProvider } from './context/ToastContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
+import { CompareBar } from './components/CompareBar';
 import { ProtectedRoute } from './components/ProtectedRoute';
 
 import { HomePage } from './pages/HomePage';
 import { ShopPage } from './pages/ShopPage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
+import { ComparePage } from './pages/ComparePage';
 import { CartPage } from './pages/CartPage';
 import { WishlistPage } from './pages/WishlistPage';
+import { SharedWishlistPage } from './pages/SharedWishlistPage';
 import { LoginPage, RegisterPage } from './pages/AuthPages';
 import { ProfilePage } from './pages/ProfilePage';
 import { CheckoutPage } from './pages/CheckoutPage';
@@ -36,8 +40,12 @@ function AnimatedRoutes() {
           <Route path="/" element={<HomePage />} />
           <Route path="/shop" element={<ShopPage />} />
           <Route path="/product/:slug" element={<ProductDetailPage />} />
+          <Route path="/compare" element={<ComparePage />} />
           <Route path="/cart" element={<CartPage />} />
           <Route path="/wishlist" element={<WishlistPage />} />
+          <Route path="/wishlist/shared/:token" element={<SharedWishlistPage />} />
+          <Route path="/checkout" element={<CheckoutPage />} />
+          <Route path="/orders/:orderNumber" element={<OrderDetailPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
 
@@ -50,26 +58,10 @@ function AnimatedRoutes() {
             }
           />
           <Route
-            path="/checkout"
-            element={
-              <ProtectedRoute>
-                <CheckoutPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
             path="/orders"
             element={
               <ProtectedRoute>
                 <OrdersPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/orders/:orderNumber"
-            element={
-              <ProtectedRoute>
-                <OrderDetailPage />
               </ProtectedRoute>
             }
           />
@@ -117,7 +109,7 @@ function AnimatedRoutes() {
                 title="Return & Refund Policy"
                 sections={[
                   ['7-Day Replacement Window', 'Defective or transit-damaged electronics qualify for a replacement within 7 days of delivery upon inspection of unboxing proof.'],
-                  ['Order Cancellations', 'Eligible orders in Confirmed or Processing state can be cancelled directly from Order Details for an automatic refund initiation and stock restoration.'],
+                  ['Order Cancellations & Returns', 'Eligible orders can be cancelled or submitted for return directly from Order Details for review, refund initiation, and stock restoration.'],
                 ]}
               />
             }
@@ -134,11 +126,14 @@ export default function App() {
       <ToastProvider>
         <AuthProvider>
           <CartProvider>
-            <div className="min-h-screen flex flex-col bg-obsidian-950 text-silver-100">
-              <Navbar />
-              <AnimatedRoutes />
-              <Footer />
-            </div>
+            <CompareProvider>
+              <div className="min-h-screen flex flex-col bg-obsidian-950 text-silver-100">
+                <Navbar />
+                <AnimatedRoutes />
+                <Footer />
+                <CompareBar />
+              </div>
+            </CompareProvider>
           </CartProvider>
         </AuthProvider>
       </ToastProvider>
