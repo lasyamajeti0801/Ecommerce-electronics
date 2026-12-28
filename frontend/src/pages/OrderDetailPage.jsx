@@ -230,6 +230,22 @@ export function OrderDetailPage() {
               );
             })}
           </div>
+
+          {order.shipment_events?.length > 0 && (
+            <div className="pt-4 border-t border-white/10 space-y-2.5">
+              <div className="text-xs font-semibold uppercase tracking-wider text-silver-400">Shipment Checkpoints</div>
+              {order.shipment_events.map((ev) => (
+                <div key={ev.id} className="flex flex-wrap justify-between gap-2 text-xs p-2.5 rounded-lg bg-obsidian-950/65 border border-white/5">
+                  <div>
+                    <span className="font-semibold text-purple-glow mr-2">{ev.status}</span>
+                    <span className="text-silver-200">{ev.description}</span>
+                    <span className="text-silver-500 ml-2">({ev.location})</span>
+                  </div>
+                  <span className="font-mono text-silver-400">{formatDateTime(ev.timestamp)}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -260,11 +276,29 @@ export function OrderDetailPage() {
           </div>
 
           {/* Return & Refund Request Section */}
-          {(order.status === 'DELIVERED' || order.return_requests?.length > 0) && (
+          {(order.status === 'DELIVERED' || order.return_requests?.length > 0 || order.refunds?.length > 0) && (
             <div className="glass-card p-6 space-y-4">
               <h3 className="font-display text-lg font-semibold text-white flex items-center gap-2">
                 <RotateCcw className="w-4 h-4 text-purple-glow" /> Returns & Refunds
               </h3>
+
+              {order.refunds?.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-silver-400">Refund Transactions</p>
+                  {order.refunds.map((rf) => (
+                    <div key={rf.id} className="p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-emerald-300 font-mono">{formatINR(rf.amount)} • {rf.status}</span>
+                        <span className="text-silver-400">{formatDateTime(rf.created_at)}</span>
+                      </div>
+                      {rf.razorpay_refund_id && (
+                        <p className="text-[11px] font-mono text-silver-400">Refund Ref: {rf.razorpay_refund_id}</p>
+                      )}
+                      {rf.reason && <p className="text-silver-300">Note: {rf.reason}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {order.return_requests?.map((rr) => (
                 <div key={rr.id} className="p-3.5 rounded-xl bg-obsidian-950/70 border border-white/10 text-xs space-y-1">
@@ -322,6 +356,18 @@ export function OrderDetailPage() {
               <div className="flex justify-between text-emerald-400">
                 <span>Discount ({order.coupon_code})</span>
                 <span>-{formatINR(order.discount_amount)}</span>
+              </div>
+            )}
+            {Number(order.loyalty_discount) > 0 && (
+              <div className="flex justify-between text-emerald-400">
+                <span>Loyalty Redeemed ({order.loyalty_points_used} pts)</span>
+                <span>-{formatINR(order.loyalty_discount)}</span>
+              </div>
+            )}
+            {Number(order.gift_card_discount) > 0 && (
+              <div className="flex justify-between text-emerald-400">
+                <span>Gift Card ({order.gift_card_code})</span>
+                <span>-{formatINR(order.gift_card_discount)}</span>
               </div>
             )}
             <div className="flex justify-between text-silver-300">
