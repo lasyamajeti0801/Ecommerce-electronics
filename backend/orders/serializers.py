@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from payments.models import Payment
-from .models import Order, OrderItem, ReturnRequest
+from .models import Order, OrderItem, RefundTransaction, ReturnRequest, ShipmentEvent
 
 
 class OrderPaymentSummarySerializer(serializers.ModelSerializer):
@@ -75,10 +75,24 @@ class ReturnRequestSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'order', 'status', 'admin_note', 'created_at', 'updated_at']
 
 
+class ShipmentEventSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ShipmentEvent
+        fields = ['id', 'status', 'location', 'description', 'timestamp']
+
+
+class RefundTransactionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RefundTransaction
+        fields = ['id', 'amount', 'razorpay_refund_id', 'status', 'reason', 'created_at']
+
+
 class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     payment = OrderPaymentSummarySerializer(read_only=True)
     return_requests = ReturnRequestSerializer(many=True, read_only=True)
+    shipment_events = ShipmentEventSerializer(many=True, read_only=True)
+    refunds = RefundTransactionSerializer(many=True, read_only=True)
     is_cancellable = serializers.BooleanField(read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     payment_status_display = serializers.CharField(source='get_payment_status_display', read_only=True)
@@ -101,8 +115,13 @@ class OrderSerializer(serializers.ModelSerializer):
             'shipping_country',
             'subtotal',
             'discount_amount',
+            'loyalty_points_used',
+            'loyalty_discount',
+            'gift_card_code',
+            'gift_card_discount',
             'shipping_charge',
             'total_amount',
+            'is_preorder',
             'coupon_code',
             'status',
             'status_display',
@@ -116,6 +135,8 @@ class OrderSerializer(serializers.ModelSerializer):
             'items',
             'payment',
             'return_requests',
+            'shipment_events',
+            'refunds',
             'created_at',
             'updated_at',
         ]
@@ -138,6 +159,8 @@ class CheckoutInputSerializer(serializers.Serializer):
     shipping_postal_code = serializers.CharField(max_length=20)
     shipping_country = serializers.CharField(max_length=100, required=False, default='India')
     coupon_code = serializers.CharField(max_length=40, required=False, allow_blank=True, default='')
+    gift_card_code = serializers.CharField(max_length=32, required=False, allow_blank=True, default='')
+    redeem_points = serializers.IntegerField(required=False, min_value=0, default=0)
     notes = serializers.CharField(required=False, allow_blank=True, default='')
     save_address = serializers.BooleanField(required=False, default=False)
     items = CheckoutItemInputSerializer(many=True, required=False)
