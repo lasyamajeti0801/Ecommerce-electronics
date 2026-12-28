@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report a defect in the ElectroNova storefront, API, or payment flow
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem Description
+      description: Clear summary of what happened vs what was expected.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Frontend (React / Vite)
+        - Backend (Django / DRF)
+        - Payments (Razorpay)
+        - Database (PostgreSQL)
+        - Owner Admin Dashboard
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Navigate to...
+        2. Click...
+        3. Observe error...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console / API Error Output
+      render: text
