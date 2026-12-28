@@ -1,3 +1,4 @@
+import uuid
 from django.conf import settings
 from django.db import models
 
@@ -5,9 +6,11 @@ from products.models import Product
 
 
 class Wishlist(models.Model):
-    """Persistent wishlist per user."""
+    """Persistent wishlist per user with optional public share token."""
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='wishlist')
+    share_token = models.UUIDField(default=uuid.uuid4, db_index=True)
+    is_public = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
