@@ -14,10 +14,12 @@ from accounts.permissions import IsStoreOwner
 from cart.models import Cart
 from coupons.models import Coupon
 from dashboard.models import log_admin_action
+from engagement.models import GiftCard, LoyaltyAccount, Notification
+from engagement.tasks import send_transactional_email_task
 from payments.razorpay_service import RazorpayNotConfiguredError, create_razorpay_order_for_order
 from products.models import InventoryTransaction, Product, ProductVariant
 from .invoice import build_invoice_pdf
-from .models import Order, OrderItem, ReturnRequest
+from .models import Order, OrderItem, ReturnRequest, ShipmentEvent
 from .serializers import CheckoutInputSerializer, OrderSerializer, ReturnRequestSerializer
 
 
@@ -73,6 +75,7 @@ class CheckoutCreateOrderView(APIView):
                 }
 
                 subtotal = Decimal('0.00')
+                has_preorder = False
                 order_items_to_create = []
                 for pid, qty, variant_id in requested_lines:
                     product = locked_products.get(pid)
@@ -81,7 +84,14 @@ class CheckoutCreateOrderView(APIView):
                             {'detail': 'One of the selected products is no longer available.'},
                             status=status.HTTP_400_BAD_REQUEST,
                         )
-                    if product.stock_quantity < qty:
+                    if product.is_preorder:
+                        has_preorder = True
+                        if qty > product.preorder_limit:
+                            return Response(
+                                {'detail': f'Pre-order limit is {product.preorder_limit} unit(s) for {product.name}.'},
+                                status=status.HTTP_400_BAD_REQUEST,
+                            )
+                    elif product.stock_quantity < qty:
                         return Response(
                             {
                                 'detail': (
@@ -134,13 +144,39 @@ class CheckoutCreateOrderView(APIView):
                     discount_amount = coupon.calculate_discount(subtotal)
 
                 discounted_subtotal = max(Decimal('0.00'), subtotal - discount_amount)
+
+                # Apply Loyalty Points (1 pt = INR 1) & Gift Card cleanly leaving >= INR 1 for Razorpay
+                loyalty_points_used = 0
+                loyalty_discount = Decimal('0.00')
+                req_points = int(data.get('redeem_points') or 0)
+                if req_points > 0 and request.user.is_authenticated:
+                    loyalty_acc = LoyaltyAccount.objects.select_for_update().filter(user=request.user).first()
+                    if not loyalty_acc or loyalty_acc.points_balance < req_points:
+                        return Response({'detail': 'Insufficient loyalty points balance.'}, status=status.HTTP_400_BAD_REQUEST)
+                    max_redeemable = max(0, int(discounted_subtotal - Decimal('1.00')))
+                    loyalty_points_used = min(req_points, max_redeemable)
+                    loyalty_discount = Decimal(str(loyalty_points_used)).quantize(Decimal('0.01'))
+
+                after_loyalty = max(Decimal('0.00'), discounted_subtotal - loyalty_discount)
+
+                gift_card_code = (data.get('gift_card_code') or '').strip().upper()
+                gift_card_discount = Decimal('0.00')
+                if gift_card_code:
+                    gc = GiftCard.objects.select_for_update().filter(code=gift_card_code, is_active=True).first()
+                    if not gc or gc.current_balance <= Decimal('0.00'):
+                        return Response({'detail': 'Invalid or empty gift card code.'}, status=status.HTTP_400_BAD_REQUEST)
+                    max_gc = max(Decimal('0.00'), after_loyalty - Decimal('1.00'))
+                    gift_card_discount = min(gc.current_balance, max_gc).quantize(Decimal('0.01'))
+
+                after_all_discounts = max(Decimal('0.00'), after_loyalty - gift_card_discount)
+
                 threshold = Decimal(str(settings.FREE_SHIPPING_THRESHOLD))
                 shipping_charge = (
                     Decimal('0.00')
                     if discounted_subtotal >= threshold
                     else Decimal(str(settings.STANDARD_SHIPPING_CHARGE))
                 )
-                total_amount = (discounted_subtotal + shipping_charge).quantize(Decimal('0.01'))
+                total_amount = (after_all_discounts + shipping_charge).quantize(Decimal('0.01'))
 
                 order_user = request.user if request.user.is_authenticated else None
                 order = Order.objects.create(
@@ -156,8 +192,13 @@ class CheckoutCreateOrderView(APIView):
                     shipping_country=data.get('shipping_country', 'India'),
                     subtotal=subtotal,
                     discount_amount=discount_amount,
+                    loyalty_points_used=loyalty_points_used,
+                    loyalty_discount=loyalty_discount,
+                    gift_card_code=gift_card_code if gift_card_discount > 0 else '',
+                    gift_card_discount=gift_card_discount,
                     shipping_charge=shipping_charge,
                     total_amount=total_amount,
+                    is_preorder=has_preorder,
                     coupon=coupon,
                     coupon_code=coupon.code if coupon else '',
                     notes=data.get('notes', ''),
@@ -366,6 +407,33 @@ class OwnerOrderStatusUpdateView(APIView):
             order.estimated_delivery = request.data['estimated_delivery'] or None
 
         order.save()
+        if new_status:
+            ShipmentEvent.objects.create(
+                order=order,
+                status=new_status,
+                location=request.data.get('location', 'ElectroNova Logistics Hub'),
+                description=f'Order updated to {order.get_status_display()}'
+                + (f' via {order.carrier} ({order.tracking_number})' if order.tracking_number else ''),
+            )
+            if order.user_id:
+                Notification.objects.create(
+                    user=order.user,
+                    title=f'Order {order.order_number}: {order.get_status_display()}',
+                    message=(
+                        f'Your order {order.order_number} is now {order.get_status_display()}.'
+                        + (f' Tracking: {order.tracking_number}' if order.tracking_number else '')
+                    ),
+                    category='DELIVERY',
+                    link=f'/orders/{order.order_number}',
+                )
+            transaction.on_commit(
+                lambda: send_transactional_email_task.delay(
+                    f'ElectroNova Update ({order.order_number}): {order.get_status_display()}',
+                    f'Hi {order.shipping_full_name},\n\nYour order {order.order_number} status is now: {order.get_status_display()}.\n'
+                    f'Carrier: {order.carrier or "TBD"}\nTracking #: {order.tracking_number or "Pending"}',
+                    order.shipping_email,
+                )
+            )
         log_admin_action(
             request.user,
             'ORDER_STATUS_UPDATED',
@@ -374,3 +442,23 @@ class OwnerOrderStatusUpdateView(APIView):
             {'status': order.status, 'tracking_number': order.tracking_number, 'carrier': order.carrier},
         )
         return Response(OrderSerializer(order, context={'request': request}).data)
+
+
+class CustomerInvoiceListView(APIView):
+    """Invoice history listing all paid/issued orders for the authenticated customer."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        orders = Order.objects.filter(user=request.user).exclude(status=Order.STATUS_FAILED).order_by('-created_at')
+        return Response([
+            {
+                'order_number': o.order_number,
+                'created_at': o.created_at,
+                'total_amount': str(o.total_amount),
+                'payment_status': o.payment_status_display,
+                'status': o.status_display,
+                'invoice_url': f'/api/orders/{o.order_number}/invoice/',
+            }
+            for o in orders
+        ])
