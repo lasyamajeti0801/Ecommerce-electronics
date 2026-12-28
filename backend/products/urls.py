@@ -1,6 +1,8 @@
 from django.urls import path
 
 from .views import (
+    AIShoppingAssistantView,
+    NaturalLanguageSearchView,
     PersonalizedRecommendationsView,
     ProductAlertCreateView,
     ProductAnswerCreateView,
@@ -9,6 +11,7 @@ from .views import (
     ProductBundleListView,
     ProductCompareView,
     ProductDetailView,
+    ProductEMICalculatorView,
     ProductImageDeleteView,
     ProductImageUploadView,
     ProductListCreateView,
@@ -21,6 +24,8 @@ from .views import (
 urlpatterns = [
     path('', ProductListCreateView.as_view(), name='product-list-create'),
     path('autocomplete/', ProductAutocompleteView.as_view(), name='product-autocomplete'),
+    path('nl-search/', NaturalLanguageSearchView.as_view(), name='product-nl-search'),
+    path('ai-assistant/', AIShoppingAssistantView.as_view(), name='product-ai-assistant'),
     path('compare/', ProductCompareView.as_view(), name='product-compare'),
     path('recommendations/', PersonalizedRecommendationsView.as_view(), name='product-recommendations'),
     path('recently-viewed/', RecentlyViewedView.as_view(), name='product-recently-viewed'),
@@ -29,6 +34,7 @@ urlpatterns = [
     path('bundles/<slug:slug>/add-to-cart/', ProductBundleAddToCartView.as_view(), name='product-bundle-add'),
     path('questions/<int:pk>/answer/', ProductAnswerCreateView.as_view(), name='product-question-answer'),
     path('<slug:slug>/', ProductDetailView.as_view(), name='product-detail'),
+    path('<slug:slug>/emi/', ProductEMICalculatorView.as_view(), name='product-emi'),
     path('<slug:slug>/images/', ProductImageUploadView.as_view(), name='product-image-upload'),
     path('<slug:slug>/images/<int:image_id>/', ProductImageDeleteView.as_view(), name='product-image-delete'),
     path('<slug:slug>/adjust-stock/', ProductStockAdjustView.as_view(), name='product-stock-adjust'),

@@ -1,4 +1,5 @@
 from decimal import Decimal
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import DecimalField, ExpressionWrapper, F, Q
 from django.shortcuts import get_object_or_404
@@ -14,6 +15,12 @@ from cart.serializers import CartSerializer
 from categories.models import Brand, Category
 from dashboard.models import log_admin_action
 from orders.models import OrderItem
+from .ai_engine import (
+    build_ai_comparison_verdict,
+    compute_emi_options,
+    execute_nl_search,
+    run_ai_shopping_assistant,
+)
 from .filters import ProductFilter
 from .models import (
     InventoryTransaction,
@@ -288,6 +295,7 @@ class ProductCompareView(APIView):
             {
                 'products': ProductDetailSerializer(ordered, many=True, context={'request': request}).data,
                 'spec_keys': spec_keys,
+                'ai_verdict': build_ai_comparison_verdict(ordered),
             }
         )
 
@@ -298,6 +306,11 @@ class PersonalizedRecommendationsView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
+        cache_key = f'recs:user:{request.user.id}' if request.user.is_authenticated else 'recs:guest'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response(cached)
+
         preferred_cat_ids = set()
         exclude_ids = set()
         if request.user.is_authenticated:
@@ -322,7 +335,9 @@ class PersonalizedRecommendationsView(APIView):
             filler = list(qs.exclude(id__in=existing).order_by('-is_featured', '-sold_count')[: 8 - len(recs)])
             recs.extend(filler)
 
-        return Response(ProductListSerializer(recs, many=True, context={'request': request}).data)
+        payload = ProductListSerializer(recs, many=True, context={'request': request}).data
+        cache.set(cache_key, payload, 120)
+        return Response(payload)
 
 
 class RecentlyViewedView(APIView):
@@ -460,4 +475,64 @@ class ProductAlertCreateView(APIView):
         return Response(
             ProductAlertSerializer(alert).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class NaturalLanguageSearchView(APIView):
+    """Natural-language product search parsing intent, budget, category, and brand."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        q = (request.query_params.get('q') or '').strip()
+        if not q:
+            return Response({'detail': 'Query parameter q is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        parsed, products = execute_nl_search(q)
+        return Response(
+            {
+                'parsed_intent': parsed,
+                'count': len(products),
+                'results': ProductListSerializer(products, many=True, context={'request': request}).data,
+            }
+        )
+
+
+class AIShoppingAssistantView(APIView):
+    """Catalog-grounded AI shopping assistant."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        message = (request.data.get('message') or '').strip()
+        if not message:
+            return Response({'detail': 'Message is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        result = run_ai_shopping_assistant(message, request.user)
+        return Response(
+            {
+                'reply': result['reply'],
+                'parsed_intent': result['parsed_intent'],
+                'products': ProductListSerializer(result['products'], many=True, context={'request': request}).data,
+                'suggested_prompts': result['suggested_prompts'],
+            }
+        )
+
+
+class ProductEMICalculatorView(APIView):
+    """Compute reducing-balance and No-Cost EMI schedules for a product."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request, slug):
+        product = get_object_or_404(Product, slug=slug, is_active=True)
+        amount_param = request.query_params.get('amount')
+        try:
+            principal = Decimal(str(amount_param)) if amount_param else product.discounted_price
+        except Exception:
+            principal = product.discounted_price
+        return Response(
+            {
+                'product': product.slug,
+                'principal': str(principal),
+                'plans': compute_emi_options(principal),
+            }
         )
