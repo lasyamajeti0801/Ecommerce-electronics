@@ -22,7 +22,9 @@ class Payment(models.Model):
     ]
 
     order = models.OneToOneField(Order, on_delete=models.CASCADE, related_name='payment')
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='payments')
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='payments'
+    )
     provider = models.CharField(max_length=24, default='RAZORPAY')
     razorpay_order_id = models.CharField(max_length=120, unique=True)
     razorpay_payment_id = models.CharField(max_length=120, blank=True, null=True)
