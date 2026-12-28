@@ -14,7 +14,16 @@ from categories.models import Brand, Category
 from coupons.models import Coupon
 from orders.models import Order, OrderItem
 from payments.models import Payment
-from products.models import InventoryTransaction, Product, ProductImage
+from products.models import (
+    InventoryTransaction,
+    Product,
+    ProductAnswer,
+    ProductBundle,
+    ProductBundleItem,
+    ProductImage,
+    ProductQuestion,
+    ProductVariant,
+)
 from reviews.models import Review, recalculate_product_rating
 
 
@@ -1024,6 +1033,87 @@ class Command(BaseCommand):
                 verified_at=timezone.now() - timedelta(days=1),
             )
             Order.objects.filter(pk=order2.pk).update(created_at=timezone.now() - timedelta(days=1))
+
+        # 7. Product Variants for flagship SKUs
+        variant_specs = [
+            (products_created[0], [
+                ('256GB / Black Titanium', 'EN-PHN-001-256B', '#18181B', Decimal('0.00'), 10),
+                ('512GB / Natural Titanium', 'EN-PHN-001-512N', '#9CA3AF', Decimal('20000.00'), 8),
+                ('1TB / Desert Titanium', 'EN-PHN-001-1TBD', '#A855F7', Decimal('40000.00'), 5),
+            ]),
+            (products_created[4], [
+                ('36GB / 1TB SSD / Space Black', 'EN-LPT-001-36G', '#111827', Decimal('0.00'), 7),
+                ('64GB / 2TB SSD / Silver', 'EN-LPT-001-64G', '#CBD5E1', Decimal('55000.00'), 4),
+            ]),
+            (products_created[8], [
+                ('Midnight Black', 'EN-AUD-001-BLK', '#0F172A', Decimal('0.00'), 18),
+                ('Platinum Silver', 'EN-AUD-001-SLV', '#E2E8F0', Decimal('0.00'), 10),
+            ]),
+        ]
+        for prod, vlist in variant_specs:
+            for vname, vsku, vhex, vdelta, vstock in vlist:
+                ProductVariant.objects.get_or_create(
+                    sku=vsku,
+                    defaults={
+                        'product': prod,
+                        'name': vname,
+                        'color_hex': vhex,
+                        'price_delta': vdelta,
+                        'stock_quantity': vstock,
+                    },
+                )
+
+        # 8. Curated Product Bundles
+        bundle1, _ = ProductBundle.objects.get_or_create(
+            slug='creator-studio-pro-bundle',
+            defaults={
+                'name': 'Creator Studio Pro Bundle',
+                'description': 'MacBook Pro M4 Max paired with Anker Thunderbolt 5 Dock & Sony WH-1000XM5 ANC Headphones.',
+                'bundle_discount_percent': Decimal('12.00'),
+                'is_active': True,
+            },
+        )
+        for p_item in (products_created[4], products_created[8], products_created[28]):
+            ProductBundleItem.objects.get_or_create(bundle=bundle1, product=p_item, defaults={'quantity': 1})
+
+        bundle2, _ = ProductBundle.objects.get_or_create(
+            slug='esports-competitive-kit',
+            defaults={
+                'name': 'Esports Competitive Precision Kit',
+                'description': 'Logitech G PRO X Superlight 2 DEX, Keychron Q1 HE Hall-Effect Keyboard & Razer BlackShark V2 Pro.',
+                'bundle_discount_percent': Decimal('10.00'),
+                'is_active': True,
+            },
+        )
+        for p_item in (products_created[24], products_created[25], products_created[26]):
+            ProductBundleItem.objects.get_or_create(bundle=bundle2, product=p_item, defaults={'quantity': 1})
+
+        # 9. Sample Customer Q&A
+        q1, q1_created = ProductQuestion.objects.get_or_create(
+            product=products_created[0],
+            user=customer,
+            question='Does this come with an official Apple India warranty and GST invoice?',
+        )
+        if q1_created:
+            ProductAnswer.objects.create(
+                question=q1,
+                user=owner,
+                answer='Yes! Every ElectroNova unit is sealed Indian retail stock with 1-year official warranty and an instant downloadable GST PDF invoice.',
+                is_official=True,
+            )
+
+        q2, q2_created = ProductQuestion.objects.get_or_create(
+            product=products_created[4],
+            user=reviewer2,
+            question='Can the Thunderbolt 5 ports drive dual 4K 144Hz monitors simultaneously?',
+        )
+        if q2_created:
+            ProductAnswer.objects.create(
+                question=q2,
+                user=owner,
+                answer='Yes, the M4 Max Thunderbolt 5 controller natively supports up to four external displays including dual 6K/4K high-refresh monitors.',
+                is_official=True,
+            )
 
         self.stdout.write(
             self.style.SUCCESS(
