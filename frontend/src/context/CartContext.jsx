@@ -68,7 +68,7 @@ export function CartProvider({ children }) {
   }, [fetchCartAndWishlist]);
 
   const addToCart = async (product, quantity = 1) => {
-    if (product.stock_quantity <= 0) {
+    if (!product.is_preorder && product.stock_quantity <= 0) {
       showToast('This item is currently out of stock.', 'error');
       return false;
     }
@@ -78,8 +78,9 @@ export function CartProvider({ children }) {
       const items = raw ? JSON.parse(raw) : [];
       const existing = items.find((i) => i.product === product.id);
       const nextQty = (existing ? existing.quantity : 0) + quantity;
-      if (nextQty > product.stock_quantity) {
-        showToast(`Only ${product.stock_quantity} unit(s) available in stock.`, 'error');
+      const maxAllowed = product.is_preorder ? (product.preorder_limit || 10) : product.stock_quantity;
+      if (nextQty > maxAllowed) {
+        showToast(`Only ${maxAllowed} unit(s) available.`, 'error');
         return false;
       }
       if (existing) {
