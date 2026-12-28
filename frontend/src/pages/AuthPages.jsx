@@ -97,6 +97,8 @@ export function RegisterPage() {
   const { register } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
+  const initialRef = new URLSearchParams(location.search).get('ref') || '';
 
   const [form, setForm] = useState({
     first_name: '',
@@ -104,6 +106,7 @@ export function RegisterPage() {
     username: '',
     email: '',
     phone: '',
+    referral_code: initialRef,
     password: '',
     confirm_password: '',
   });
@@ -176,6 +179,11 @@ export function RegisterPage() {
           <div>
             <label className="block text-xs font-medium text-silver-300 mb-1">Email Address</label>
             <input name="email" type="email" required value={form.email} onChange={handleChange} className="input-field" />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-silver-300 mb-1">Referral Code (Optional — earn +150 bonus pts)</label>
+            <input name="referral_code" value={form.referral_code} onChange={handleChange} placeholder="NOVA-XXXXXX" className="input-field font-mono uppercase" />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -17,6 +17,10 @@ export function CheckoutPage() {
   const [addresses, setAddresses] = useState([]);
   const [couponCode, setCouponCode] = useState(location.state?.couponCode || '');
   const [appliedCoupon, setAppliedCoupon] = useState(null);
+  const [loyaltyBalance, setLoyaltyBalance] = useState(0);
+  const [redeemPoints, setRedeemPoints] = useState(0);
+  const [giftCardCode, setGiftCardCode] = useState('');
+  const [appliedGiftCard, setAppliedGiftCard] = useState(null);
   const [processing, setProcessing] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
 
@@ -36,6 +40,10 @@ export function CheckoutPage() {
 
   useEffect(() => {
     if (!isAuthenticated) return;
+    api
+      .get('/engagement/loyalty/')
+      .then((res) => setLoyaltyBalance(res.data.points_balance || 0))
+      .catch(() => {});
     api
       .get('/auth/addresses/')
       .then((res) => {
@@ -72,8 +80,14 @@ export function CheckoutPage() {
   const subtotal = Number(cart.subtotal || 0);
   const discount = appliedCoupon ? Number(appliedCoupon.discount_amount) : 0;
   const afterDiscount = Math.max(0, subtotal - discount);
+  const pointsApplied = Math.min(Number(redeemPoints || 0), loyaltyBalance, Math.max(0, Math.floor(afterDiscount - 1)));
+  const afterPoints = Math.max(0, afterDiscount - pointsApplied);
+  const giftCardDiscount = appliedGiftCard
+    ? Math.min(Number(appliedGiftCard.current_balance), Math.max(0, afterPoints - 1))
+    : 0;
+  const afterAllDiscounts = Math.max(0, afterPoints - giftCardDiscount);
   const shipping = afterDiscount === 0 ? 0 : afterDiscount >= 5000 ? 0 : 199;
-  const finalTotal = afterDiscount + shipping;
+  const finalTotal = afterAllDiscounts + shipping;
 
   const selectSavedAddress = (addr) => {
     setForm((prev) => ({
@@ -122,6 +136,8 @@ export function CheckoutPage() {
       const payload = {
         ...form,
         coupon_code: appliedCoupon ? appliedCoupon.code : '',
+        redeem_points: pointsApplied,
+        gift_card_code: appliedGiftCard ? appliedGiftCard.code : '',
       };
       if (!isAuthenticated) {
         payload.items = cart.items.map((item) => ({
@@ -352,6 +368,48 @@ export function CheckoutPage() {
             </button>
           </div>
 
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={giftCardCode}
+              onChange={(e) => setGiftCardCode(e.target.value.toUpperCase())}
+              placeholder="Gift card (EN-GIFT-...)"
+              className="input-field font-mono text-xs uppercase"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                if (!giftCardCode.trim()) return setAppliedGiftCard(null);
+                try {
+                  const res = await api.post('/engagement/gift-cards/validate/', { code: giftCardCode.trim() });
+                  setAppliedGiftCard(res.data);
+                  showToast(`Gift card ${res.data.code} applied!`);
+                } catch (err) {
+                  setAppliedGiftCard(null);
+                  showToast(extractApiError(err, 'Invalid gift card.'), 'error');
+                }
+              }}
+              className="btn-secondary text-xs shrink-0"
+            >
+              Redeem
+            </button>
+          </div>
+
+          {isAuthenticated && loyaltyBalance > 0 && (
+            <div className="p-3 rounded-xl bg-obsidian-950/75 border border-white/10 space-y-1.5 text-xs">
+              <div className="flex justify-between text-silver-300">
+                <span>Loyalty Points ({loyaltyBalance} avail.)</span>
+                <button
+                  type="button"
+                  onClick={() => setRedeemPoints(redeemPoints > 0 ? 0 : loyaltyBalance)}
+                  className="text-purple-glow hover:underline"
+                >
+                  {redeemPoints > 0 ? 'Remove' : 'Use Max'}
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2.5 pt-3 border-t border-white/10 text-sm">
             <div className="flex justify-between text-silver-300">
               <span>Subtotal</span>
@@ -361,6 +419,18 @@ export function CheckoutPage() {
               <div className="flex justify-between text-emerald-400">
                 <span>Discount ({appliedCoupon?.code})</span>
                 <span>-{formatINR(discount)}</span>
+              </div>
+            )}
+            {pointsApplied > 0 && (
+              <div className="flex justify-between text-emerald-400">
+                <span>Loyalty Points ({pointsApplied} pts)</span>
+                <span>-{formatINR(pointsApplied)}</span>
+              </div>
+            )}
+            {giftCardDiscount > 0 && (
+              <div className="flex justify-between text-emerald-400">
+                <span>Gift Card ({appliedGiftCard?.code})</span>
+                <span>-{formatINR(giftCardDiscount)}</span>
               </div>
             )}
             <div className="flex justify-between text-silver-300">
