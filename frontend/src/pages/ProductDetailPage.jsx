@@ -56,24 +56,31 @@ export function ProductDetailPage() {
   const [answerDrafts, setAnswerDrafts] = useState({});
   const [alertEmail, setAlertEmail] = useState('');
   const [alertType, setAlertType] = useState('PRICE_DROP');
+  const [emiPlans, setEmiPlans] = useState([]);
+  const [emiOpen, setEmiOpen] = useState(false);
+  const [pincode, setPincode] = useState('');
+  const [pinResult, setPinResult] = useState(null);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setQuantity(1);
     setViewMode('gallery');
+    setPinResult(null);
     Promise.all([
       api.get(`/products/${slug}/`),
       api.get(`/reviews/product/${slug}/`),
       api.get(`/products/${slug}/questions/`),
+      api.get(`/products/${slug}/emi/`),
     ])
-      .then(([prodRes, revRes, qRes]) => {
+      .then(([prodRes, revRes, qRes, emiRes]) => {
         if (!active) return;
         const p = prodRes.data;
         setProduct(p);
         setSelectedVariant(p.variants?.[0] || null);
         setReviews(revRes.data || []);
         setQuestions(qRes.data || []);
+        setEmiPlans(emiRes.data?.plans || []);
         const imgs = p.images || [];
         setSelectedImage(imgs[0]?.image_url || p.primary_image || null);
 
@@ -116,7 +123,9 @@ export function ProductDetailPage() {
   const activePrice = selectedVariant ? selectedVariant.effective_price : product.discounted_price;
   const activeStock = selectedVariant ? selectedVariant.stock_quantity : product.stock_quantity;
   const activeSku = selectedVariant ? selectedVariant.sku : product.sku;
-  const outOfStock = activeStock <= 0;
+  const isPreorder = Boolean(product.is_preorder);
+  const maxSelectableQty = isPreorder ? (product.preorder_limit || 10) : activeStock;
+  const outOfStock = !isPreorder && activeStock <= 0;
   const hasDiscount = Number(product.discount_percent) > 0;
   const wishlisted = isInWishlist(product.id);
   const compared = isInCompare(product.slug);
@@ -387,7 +396,11 @@ export function ProductDetailPage() {
           <p className="text-silver-300 leading-relaxed text-sm sm:text-base">{product.description}</p>
 
           <div className="flex items-center gap-2 text-sm">
-            {outOfStock ? (
+            {isPreorder ? (
+              <span className="text-amber-300 font-medium flex items-center gap-1.5">
+                <Zap className="w-4 h-4" /> Pre-Order Open {product.release_date ? `• Ships ${formatDate(product.release_date)}` : ''}
+              </span>
+            ) : outOfStock ? (
               <span className="text-rose-400 font-medium">Out of Stock — Subscribe for restock alert below</span>
             ) : activeStock <= product.low_stock_threshold ? (
               <span className="text-amber-300 font-medium flex items-center gap-1.5">
@@ -414,8 +427,8 @@ export function ProductDetailPage() {
                 <span className="px-4 font-mono text-sm font-semibold text-white">{quantity}</span>
                 <button
                   type="button"
-                  disabled={quantity >= activeStock || outOfStock}
-                  onClick={() => setQuantity((q) => Math.min(activeStock, q + 1))}
+                  disabled={quantity >= maxSelectableQty || outOfStock}
+                  onClick={() => setQuantity((q) => Math.min(maxSelectableQty, q + 1))}
                   className="p-3 text-silver-300 hover:text-white disabled:opacity-40"
                 >
                   <Plus className="w-4 h-4" />
@@ -423,7 +436,7 @@ export function ProductDetailPage() {
               </div>
 
               <button type="button" disabled={outOfStock} onClick={() => addToCart(product, quantity)} className="btn-primary flex-1 py-3">
-                <ShoppingCart className="w-4 h-4" /> Add to Cart
+                <ShoppingCart className="w-4 h-4" /> {isPreorder ? 'Reserve Pre-Order' : 'Add to Cart'}
               </button>
 
               <button
@@ -468,6 +481,66 @@ export function ProductDetailPage() {
               <ShieldCheck className="w-4 h-4 text-purple-glow shrink-0" /> {product.warranty_months} Months Warranty
             </div>
           </div>
+
+          {/* EMI Calculator */}
+          {emiPlans.length > 0 && (
+            <div className="glass-panel p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-white">
+                  No-Cost EMI starts at {formatINR(emiPlans[1]?.monthly_emi || emiPlans[0]?.monthly_emi)}/mo
+                </span>
+                <button type="button" onClick={() => setEmiOpen((o) => !o)} className="text-purple-glow hover:underline">
+                  {emiOpen ? 'Hide EMI Plans' : 'View EMI Plans'}
+                </button>
+              </div>
+              {emiOpen && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                  {emiPlans.map((plan) => (
+                    <div key={plan.months} className="p-2.5 rounded-lg bg-obsidian-950/75 border border-white/10 text-[11px] space-y-0.5">
+                      <div className="font-semibold text-white">{plan.months} Months</div>
+                      <div className="font-mono text-purple-glow">{formatINR(plan.monthly_emi)}/mo</div>
+                      <div className="text-silver-400">{plan.is_no_cost ? '0% No-Cost' : `${plan.annual_interest_percent}% p.a.`}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* PIN Code Delivery Checker */}
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                const res = await api.get(`/engagement/delivery-check/?pincode=${encodeURIComponent(pincode.trim())}`);
+                setPinResult(res.data);
+              } catch (err) {
+                showToast(extractApiError(err, 'Invalid PIN code.'), 'error');
+              }
+            }}
+            className="glass-panel p-4 space-y-2"
+          >
+            <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+              <Truck className="w-3.5 h-3.5 text-purple-glow" /> Check Delivery & PIN Code Serviceability
+            </div>
+            <div className="flex gap-2">
+              <input
+                value={pincode}
+                onChange={(e) => setPincode(e.target.value)}
+                maxLength={6}
+                placeholder="Enter 6-digit PIN (e.g. 560038)"
+                className="input-field text-xs font-mono flex-1"
+              />
+              <button type="submit" className="btn-secondary text-xs shrink-0">Check</button>
+            </div>
+            {pinResult && (
+              <p className={`text-xs ${pinResult.serviceable ? 'text-emerald-300' : 'text-rose-400'}`}>
+                {pinResult.serviceable
+                  ? `Deliverable to ${pinResult.city} in ~${pinResult.estimated_days} days (${formatDate(pinResult.estimated_delivery)}) • ${pinResult.express_available ? 'Express Available' : 'Standard'} • ${pinResult.cod_available ? 'COD Available' : 'Prepaid Only'}`
+                  : pinResult.detail}
+              </p>
+            )}
+          </form>
 
           {/* Back-in-Stock / Price-Drop Alert Box */}
           <form onSubmit={handleSubscribeAlert} className="glass-panel p-4 space-y-2.5">
