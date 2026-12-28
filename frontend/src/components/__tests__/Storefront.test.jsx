@@ -5,21 +5,46 @@ import { ToastProvider } from '../../context/ToastContext';
 import { AuthProvider } from '../../context/AuthContext';
 import { CartProvider } from '../../context/CartContext';
 import { CompareProvider } from '../../context/CompareContext';
+import { ThemeProvider, useTheme } from '../../context/ThemeContext';
+import { I18nProvider, useI18n } from '../../context/I18nContext';
 import { ProductCard } from '../ProductCard';
 import { CompareBar } from '../CompareBar';
+import { AIAssistantWidget } from '../AIAssistantWidget';
 import { Footer } from '../Footer';
 
 function TestWrapper({ children }) {
   return (
     <MemoryRouter>
-      <ToastProvider>
-        <AuthProvider>
-          <CartProvider>
-            <CompareProvider>{children}</CompareProvider>
-          </CartProvider>
-        </AuthProvider>
-      </ToastProvider>
+      <ThemeProvider>
+        <I18nProvider>
+          <ToastProvider>
+            <AuthProvider>
+              <CartProvider>
+                <CompareProvider>{children}</CompareProvider>
+              </CartProvider>
+            </AuthProvider>
+          </ToastProvider>
+        </I18nProvider>
+      </ThemeProvider>
     </MemoryRouter>
+  );
+}
+
+function ThemeAndLangProbe() {
+  const { theme, toggleTheme } = useTheme();
+  const { lang, changeLang, t } = useI18n();
+  return (
+    <div>
+      <span data-testid="theme-val">{theme}</span>
+      <button type="button" onClick={toggleTheme}>
+        Toggle Theme
+      </button>
+      <span data-testid="lang-val">{lang}</span>
+      <span data-testid="shop-label">{t('shop')}</span>
+      <button type="button" onClick={() => changeLang('es')}>
+        Spanish
+      </button>
+    </div>
   );
 }
 
@@ -76,5 +101,55 @@ describe('ElectroNova Frontend Components', () => {
 
     expect(screen.getByText('Verified Razorpay Checkout')).toBeInTheDocument();
     expect(screen.getByText('Track Your Order')).toBeInTheDocument();
+  });
+
+  it('renders Pre-Order state on ProductCard for pre-order products', () => {
+    render(
+      <TestWrapper>
+        <ProductCard
+          product={{
+            ...sampleProduct,
+            id: 103,
+            slug: 'preorder-console',
+            is_preorder: true,
+            stock_quantity: 0,
+          }}
+        />
+      </TestWrapper>
+    );
+
+    expect(screen.getAllByText(/pre-order/i).length).toBeGreaterThan(0);
+    const btn = screen.getByRole('button', { name: /pre-order/i });
+    expect(btn).not.toBeDisabled();
+  });
+
+  it('switches dark/light theme and i18n language cleanly', () => {
+    localStorage.clear();
+    render(
+      <TestWrapper>
+        <ThemeAndLangProbe />
+      </TestWrapper>
+    );
+
+    expect(screen.getByTestId('theme-val')).toHaveTextContent('dark');
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle Theme' }));
+    expect(screen.getByTestId('theme-val')).toHaveTextContent('light');
+
+    expect(screen.getByTestId('shop-label')).toHaveTextContent('Shop');
+    fireEvent.click(screen.getByRole('button', { name: 'Spanish' }));
+    expect(screen.getByTestId('lang-val')).toHaveTextContent('es');
+    expect(screen.getByTestId('shop-label')).toHaveTextContent('Tienda');
+  });
+
+  it('opens AI Shopping Assistant drawer when clicked', () => {
+    render(
+      <TestWrapper>
+        <AIAssistantWidget />
+      </TestWrapper>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /open ai shopping assistant/i }));
+    expect(screen.getByRole('complementary', { name: /ai shopping assistant/i })).toBeInTheDocument();
+    expect(screen.getByText(/ElectroNova AI Hardware Advisor/i)).toBeInTheDocument();
   });
 });
