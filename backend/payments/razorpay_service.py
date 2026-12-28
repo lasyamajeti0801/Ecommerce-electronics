@@ -134,7 +134,7 @@ def finalize_paid_order(
     if not order.inventory_deducted:
         for item in items:
             product = locked_products[item.product_id]
-            if product.stock_quantity < item.quantity:
+            if not product.is_preorder and product.stock_quantity < item.quantity:
                 raise InsufficientStockOnVerifyError(
                     f'Insufficient stock for {product.name} during confirmation.'
                 )
@@ -142,20 +142,24 @@ def finalize_paid_order(
         for item in items:
             product = locked_products[item.product_id]
             prev_stock = product.stock_quantity
-            product.stock_quantity = prev_stock - item.quantity
-            product.sold_count += item.quantity
-            product.save(update_fields=['stock_quantity', 'sold_count', 'updated_at'])
+            if product.is_preorder and prev_stock < item.quantity:
+                product.sold_count += item.quantity
+                product.save(update_fields=['sold_count', 'updated_at'])
+            else:
+                product.stock_quantity = prev_stock - item.quantity
+                product.sold_count += item.quantity
+                product.save(update_fields=['stock_quantity', 'sold_count', 'updated_at'])
 
-            InventoryTransaction.objects.create(
-                product=product,
-                transaction_type=InventoryTransaction.TYPE_SALE,
-                quantity_change=-item.quantity,
-                previous_stock=prev_stock,
-                new_stock=product.stock_quantity,
-                reference_order=order.order_number,
-                note=f'Verified payment {razorpay_payment_id} for {order.order_number}',
-                created_by=actor or order.user,
-            )
+                InventoryTransaction.objects.create(
+                    product=product,
+                    transaction_type=InventoryTransaction.TYPE_SALE,
+                    quantity_change=-item.quantity,
+                    previous_stock=prev_stock,
+                    new_stock=product.stock_quantity,
+                    reference_order=order.order_number,
+                    note=f'Verified payment {razorpay_payment_id} for {order.order_number}',
+                    created_by=actor or order.user,
+                )
 
         order.inventory_deducted = True
 
@@ -164,6 +168,34 @@ def finalize_paid_order(
         if coupon:
             coupon.used_count += 1
             coupon.save(update_fields=['used_count', 'updated_at'])
+
+    from engagement.models import GiftCard, GiftCardTransaction, LoyaltyAccount, LoyaltyTransaction, Notification
+    from orders.models import ShipmentEvent
+
+    if order.loyalty_points_used > 0 and order.user_id:
+        lacc = LoyaltyAccount.objects.select_for_update().filter(user_id=order.user_id).first()
+        if lacc and lacc.points_balance >= order.loyalty_points_used:
+            lacc.points_balance -= order.loyalty_points_used
+            lacc.save(update_fields=['points_balance', 'updated_at'])
+            LoyaltyTransaction.objects.create(
+                account=lacc,
+                points_delta=-order.loyalty_points_used,
+                tx_type=LoyaltyTransaction.TYPE_REDEEM_ORDER,
+                reference=order.order_number,
+                note=f'Redeemed on {order.order_number}',
+            )
+
+    if order.gift_card_code and order.gift_card_discount > 0:
+        gc = GiftCard.objects.select_for_update().filter(code=order.gift_card_code).first()
+        if gc and gc.current_balance >= order.gift_card_discount:
+            gc.current_balance -= order.gift_card_discount
+            gc.save(update_fields=['current_balance'])
+            GiftCardTransaction.objects.create(
+                gift_card=gc,
+                amount=order.gift_card_discount,
+                tx_type='REDEEM',
+                reference_order=order.order_number,
+            )
 
     payment.razorpay_payment_id = razorpay_payment_id
     if razorpay_signature:
@@ -181,10 +213,42 @@ def finalize_paid_order(
         order.estimated_delivery = (timezone.now() + timedelta(days=4)).date()
     order.save()
 
+    ShipmentEvent.objects.get_or_create(
+        order=order,
+        status=order.status,
+        defaults={
+            'location': 'Bengaluru Fulfillment Center',
+            'description': 'Pre-order confirmed; scheduled for release dispatch.'
+            if order.is_preorder
+            else 'Payment verified; order queued for packaging and dispatch.',
+        },
+    )
+
     if order.user_id:
         cart = Cart.objects.filter(user_id=order.user_id).first()
         if cart:
             cart.items.all().delete()
+
+        # Award 2% loyalty points on paid total
+        earned = max(1, int(order.total_amount * Decimal('0.02')))
+        lacc, _ = LoyaltyAccount.objects.select_for_update().get_or_create(user_id=order.user_id)
+        lacc.points_balance += earned
+        lacc.lifetime_earned += earned
+        lacc.save(update_fields=['points_balance', 'lifetime_earned', 'updated_at'])
+        LoyaltyTransaction.objects.create(
+            account=lacc,
+            points_delta=earned,
+            tx_type=LoyaltyTransaction.TYPE_EARN_ORDER,
+            reference=order.order_number,
+            note=f'Earned 2% reward points on {order.order_number}',
+        )
+        Notification.objects.create(
+            user_id=order.user_id,
+            title=f'Order {order.order_number} Confirmed',
+            message=f'Payment verified! You also earned +{earned} ElectroNova loyalty points.',
+            category='ORDER',
+            link=f'/orders/{order.order_number}',
+        )
 
     transaction.on_commit(lambda: _send_order_confirmation_email(order))
     return order, False

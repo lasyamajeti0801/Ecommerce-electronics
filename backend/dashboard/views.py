@@ -321,8 +321,33 @@ class OwnerReturnRequestUpdateView(APIView):
         rr.save()
 
         if new_status == ReturnRequest.STATUS_REFUNDED and rr.order.payment_status == Order.PAYMENT_PAID:
+            from engagement.models import Notification
+            from engagement.tasks import send_transactional_email_task
+            from orders.models import RefundTransaction
+
             rr.order.payment_status = Order.PAYMENT_REFUNDED
             rr.order.save(update_fields=['payment_status', 'updated_at'])
+            RefundTransaction.objects.create(
+                order=rr.order,
+                return_request=rr,
+                amount=rr.order.total_amount,
+                status=RefundTransaction.STATUS_PROCESSED,
+                reason=rr.reason,
+                processed_by=request.user,
+            )
+            if rr.order.user_id:
+                Notification.objects.create(
+                    user_id=rr.order.user_id,
+                    title=f'Refund Processed ({rr.order.order_number})',
+                    message=f'Your refund of ₹{rr.order.total_amount:,.2f} has been processed.',
+                    category='ORDER',
+                    link=f'/orders/{rr.order.order_number}',
+                )
+            send_transactional_email_task.delay(
+                f'ElectroNova Refund Processed ({rr.order.order_number})',
+                f'Your refund of INR {rr.order.total_amount:,.2f} for order {rr.order.order_number} has been processed.',
+                rr.order.shipping_email,
+            )
 
         log_admin_action(
             request.user,
