@@ -2,6 +2,15 @@
 
 All notable changes to the **ElectroNova** platform are documented in this file.
 
+## [2.0.0] - 2026-12-28
+### Added
+- **AI Suite**: Catalog-grounded AI Shopping Assistant widget (`/api/products/ai-assistant/`), Natural-Language Search (`/api/products/nl-search/`), AI Comparison Verdicts (`/api/products/compare/`), Redis-cached smart recommendations, and Personalized Shopping Dashboard (`/dashboard`, `/api/auth/personal-dashboard/`).
+- **Customer & Loyalty Ecosystem**: Loyalty points earn & checkout redemption (`LoyaltyAccount`, `LoyaltyTransaction`), referral tracking & signup bonuses (`ReferralCode`, `Referral`), purchasable & redeemable gift cards (`GiftCard`), serial-number warranty registration (`WarrantyRegistration`), and customer notification bell inbox.
+- **Shopping & Order Experience**: Multi-tenure EMI calculator (`GET /api/products/<slug>/emi/`), serviceable PIN code & COD checker (`/api/engagement/check-pincode/`), pre-order SKU flow (`is_preorder`, `release_date`), granular `ShipmentEvent` timeline, `RefundTransaction` ledger, and consolidated Invoice History (`/api/orders/invoices/`).
+- **Owner Business Intelligence & Supply Chain**: Profit & margin analytics, 30-day sales forecasting, inventory stockout velocity forecasting, RFM-style customer segmentation, abandoned cart recovery analytics (`/api/operations/bi/`), Supplier & Purchase Order management, multi-warehouse stock transfers, and bulk product CSV import/export.
+- **UI, Accessibility & PWA**: Dark/Light theme switcher (`ThemeContext`), EN/HI/ES localization (`I18nContext`), skip-to-content keyboard focus rings, Framer Motion hover/layout transitions, and Progressive Web App manifest + offline service worker (`manifest.webmanifest`, `sw.js`).
+- **Platform Reliability & Deployment**: Redis + Celery integration (with local `LocMemCache` & eager task fallbacks), request telemetry (`ApplicationMonitoringMiddleware`, `/api/health/`, `/api/operations/monitoring/`), automated `.json.gz` DB `backup_db`/`restore_db` management commands, and `render.yaml` / `frontend/vercel.json` / `backend/build.sh` deployment configs.
+
 ## [1.1.0] - 2026-12-28
 ### Added
 - **GitHub Project Management**: Issue templates, PR template, GitHub Actions CI workflow, `CONTRIBUTING.md`, and `CHANGELOG.md`.
