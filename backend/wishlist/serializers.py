@@ -18,4 +18,4 @@ class WishlistSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Wishlist
-        fields = ['id', 'items', 'updated_at']
+        fields = ['id', 'share_token', 'is_public', 'items', 'updated_at']

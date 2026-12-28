@@ -39,3 +39,25 @@ class WishlistRemoveView(APIView):
         wishlist = get_or_create_wishlist(request.user)
         WishlistItem.objects.filter(wishlist=wishlist, product_id=product_id).delete()
         return Response(WishlistSerializer(wishlist, context={'request': request}).data, status=status.HTTP_200_OK)
+
+
+class WishlistShareToggleView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        wishlist = get_or_create_wishlist(request.user)
+        is_public = request.data.get('is_public', True)
+        wishlist.is_public = bool(is_public)
+        wishlist.save(update_fields=['is_public', 'updated_at'])
+        return Response(WishlistSerializer(wishlist, context={'request': request}).data)
+
+
+class SharedWishlistView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request, token):
+        wishlist = get_object_or_404(Wishlist, share_token=token, is_public=True)
+        owner_name = f'{wishlist.user.first_name} {wishlist.user.last_name}'.strip() or wishlist.user.username
+        data = WishlistSerializer(wishlist, context={'request': request}).data
+        data['owner_name'] = owner_name
+        return Response(data)
